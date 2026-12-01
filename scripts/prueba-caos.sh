@@ -23,7 +23,8 @@ done
 echo "2) Activo el modo caos (50 % de errores):"
 curl -fsS -X POST -H "Authorization: Bearer ${API_TOKEN}" "http://127.0.0.1:18080/admin/caos?tasa=0.5"; echo
 
-# Tráfico continuo. Con dos réplicas, cada pod recibe parte: la proporción de errores ronda el 25-50 %, igual supera el 5 %.
+# Tráfico continuo. kubectl port-forward a un Service se engancha a un solo pod: el mismo que recibió el modo caos,
+# así que la proporción de errores ronda el 50 % (muy por encima del umbral de 5 %).
 ( while true; do curl -s -o /dev/null http://127.0.0.1:18080/; sleep 0.05; done ) &
 trafico=$!
 

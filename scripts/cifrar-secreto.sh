@@ -5,9 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-clave=$(mktemp)
-trap 'rm -f "$clave"' EXIT
-age-keygen -o "$clave" 2>/dev/null
+# age-keygen se niega a pisar un archivo existente: la clave va a un directorio temporal nuevo
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+clave="$dir/age.agekey"
+age-keygen -o "$clave"
 publica=$(grep -o 'age1[0-9a-z]*' "$clave")
 
 token=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
