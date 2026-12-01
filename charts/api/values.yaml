@@ -1,0 +1,31 @@
+replicas: 2
+
+image:
+  repository: kind-registry:5000/api
+  tag: dev
+  pullPolicy: IfNotPresent
+
+puerto: 8080
+
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 128Mi }
+
+autoescalado:
+  habilitado: true
+  minimo: 2
+  maximo: 5
+  cpuObjetivo: 70
+
+# Secreto con API_TOKEN (cifrado con SOPS en el repo de configuración)
+secretoToken: api-token
+
+monitoreo:
+  habilitado: true
+  # SLO de disponibilidad: 99.9 % de pedidos sin error 5xx
+  slo: 0.999
+  runbooks: https://github.com/reyalejandro/k8s-gitops-plataforma/blob/main/docs/runbooks
+
+redes:
+  # Sólo pueden entrar pedidos desde estos namespaces (Prometheus y el propio namespace)
+  namespacesPermitidos: [monitoreo]

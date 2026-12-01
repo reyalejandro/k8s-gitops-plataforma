@@ -1,0 +1,16 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: api
+  namespace: dev
+spec:
+  interval: 5m
+  chartRef: { kind: OCIRepository, name: chart-api }
+  install:
+    remediation: { retries: 2 }
+  upgrade:
+    remediation: { retries: 2, remediateLastFailure: true } # deploy fallido: vuelta atrás automática
+  values:
+    image:
+      repository: kind-registry:5000/api
+      tag: ${IMAGE_TAG} # lo completa Flux desde el ConfigMap version-app

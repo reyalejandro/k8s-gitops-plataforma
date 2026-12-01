@@ -1,0 +1,55 @@
+{{- if .Values.monitoreo.habilitado }}
+{{- $presupuesto := subf 1.0 .Values.monitoreo.slo }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "api.etiquetas" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "api.selector" . | nindent 6 }}
+  endpoints:
+    - { port: http, path: /metrics, interval: 15s }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-slo
+  labels: {{- include "api.etiquetas" . | nindent 4 }}
+spec:
+  groups:
+    - name: api.reglas
+      rules:
+        # Proporción de errores 5xx en distintas ventanas (reglas de grabación: se calculan una vez y se reusan)
+        {{- range $ventana := list "1m" "5m" "1h" }}
+        - record: api:errores:ratio_{{ $ventana }}
+          expr: |
+            sum(rate(http_requests_total{namespace="{{ $.Release.Namespace }}",ruta="/",codigo=~"5.."}[{{ $ventana }}]))
+            /
+            clamp_min(sum(rate(http_requests_total{namespace="{{ $.Release.Namespace }}",ruta="/"}[{{ $ventana }}])), 1e-9)
+        {{- end }}
+    - name: api.alertas
+      rules:
+        - alert: ApiErroresAltos
+          expr: api:errores:ratio_1m > 0.05
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Más del 5 % de los pedidos falla"
+            description: "La API devuelve {{`{{ $value | humanizePercentage }}`}} de errores 5xx en el último minuto."
+            runbook_url: {{ .Values.monitoreo.runbooks }}/api-errores-altos.md
+        - alert: ApiPresupuestoDeErroresQuemandoseRapido
+          # Quema rápida del SLO: 14.4 veces el presupuesto en la ventana de 1 h y también en la de 5 min
+          expr: api:errores:ratio_1h > (14.4 * {{ $presupuesto }}) and api:errores:ratio_5m > (14.4 * {{ $presupuesto }})
+          labels: { severity: critical }
+          annotations:
+            summary: "El SLO de {{ .Values.monitoreo.slo }} se va a incumplir si sigue así"
+            runbook_url: {{ .Values.monitoreo.runbooks }}/api-presupuesto-de-errores.md
+        - alert: ApiSinRespuesta
+          expr: up{namespace="{{ .Release.Namespace }}",service="{{ .Release.Name }}"} == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Prometheus no puede leer las métricas de la API"
+            runbook_url: {{ .Values.monitoreo.runbooks }}/api-sin-respuesta.md
+{{- end }}

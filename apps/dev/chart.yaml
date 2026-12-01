@@ -1,0 +1,14 @@
+# El chart de la API, publicado como artefacto OCI de Helm en el registry del clúster.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: chart-api
+  namespace: dev
+spec:
+  interval: 5m
+  url: oci://kind-registry:5000/charts/api
+  ref: { semver: "1.x" }
+  insecure: true
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

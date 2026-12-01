@@ -1,0 +1,5 @@
+apps/dev/secreto.sops.yaml
+__pycache__/
+*.pyc
+kubeconform
+/tmp/

@@ -1,0 +1,156 @@
+# De punta a punta en cada cambio: pruebas de la app, imagen escaneada, con SBOM y firmada, y despliegue con
+# Flux en un clúster kind con monitoreo, terminando con una prueba de caos que tiene que disparar una alerta.
+name: Plataforma
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plataforma-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGEN: ghcr.io/${{ github.repository }}/api
+  SOPS_VERSION: v3.13.3
+  KUBECONFORM_VERSION: v0.6.7
+
+jobs:
+  calidad:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pruebas de la API
+        working-directory: app
+        run: |
+          python3 -m pip install --quiet -r requirements.txt
+          python3 -m unittest -v
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: Helm lint y validación de manifiestos con kubeconform
+        run: |
+          helm lint charts/api
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+          helm template api charts/api --namespace dev | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.33.0
+
+  imagen:
+    needs: calidad
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # publicar en GHCR
+      id-token: write # firma keyless de cosign con la identidad OIDC del workflow
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Construir y publicar (una sola vez, etiqueta inmutable = commit)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          push: true
+          tags: ${{ env.IMAGEN }}:${{ github.sha }}
+          provenance: true
+      - name: Escanear vulnerabilidades (corta con HIGH o CRITICAL que tengan arreglo)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGEN }}@${{ steps.build.outputs.digest }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM (inventario de paquetes de la imagen)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGEN }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          artifact-name: sbom-api.spdx.json
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Firmar la imagen escaneada (sin claves: certificado de corta duración)
+        run: cosign sign --yes "${IMAGEN}@${{ steps.build.outputs.digest }}"
+
+  despliegue:
+    needs: imagen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DIGEST: ${{ needs.imagen.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verificar la firma antes de desplegar (identidad y emisor exactos)
+        run: |
+          cosign verify "${IMAGEN}@${DIGEST}" \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/\.github/workflows/plataforma\.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Firma verificada para ${IMAGEN}@${DIGEST}"
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: plataforma
+          registry: true
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1
+      - name: Herramientas de cifrado (age y SOPS con checksum)
+        run: |
+          sudo apt-get install -y -qq age >/dev/null
+          curl -sSfLo sops "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
+          curl -sSfL "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.checksums.txt" | grep "sops-${SOPS_VERSION}.linux.amd64$" | sha256sum -c -
+          sudo install sops /usr/local/bin/sops
+      - name: Llevar la imagen verificada al registry del clúster
+        run: |
+          docker pull "${IMAGEN}@${DIGEST}"
+          docker tag "${IMAGEN}@${DIGEST}" "kind-registry:5000/api:${GITHUB_SHA}"
+          docker push "kind-registry:5000/api:${GITHUB_SHA}"
+      - name: Instalar Flux y el secreto cifrado
+        run: |
+          flux install --timeout=5m
+          kubectl create namespace dev --dry-run=client -o yaml | kubectl apply -f -
+          bash scripts/cifrar-secreto.sh
+          kubectl -n flux-system create configmap version-app --from-literal=IMAGE_TAG="${GITHUB_SHA}"
+      - name: Publicar el chart y la configuración como artefactos OCI
+        run: |
+          helm package charts/api -d /tmp/chart
+          helm push /tmp/chart/api-*.tgz oci://kind-registry:5000/charts --plain-http
+          flux push artifact oci://kind-registry:5000/plataforma:actual --path=. --insecure-registry \
+            --source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --revision="${GITHUB_REF_NAME}@sha1:${GITHUB_SHA}"
+      - name: Flux despliega el monitoreo y la API
+        run: |
+          kubectl apply -f clusters/kind/plataforma.yaml
+          kubectl -n flux-system wait kustomization/infra --for=condition=ready --timeout=12m
+          kubectl -n flux-system wait kustomization/apps --for=condition=ready --timeout=6m
+          kubectl -n dev rollout status deploy/api --timeout=3m
+          flux get all -A
+      - name: Prueba de caos
+        run: bash scripts/prueba-caos.sh
+      - name: Diagnóstico si algo falló
+        if: failure()
+        run: |
+          flux get all -A || true
+          flux logs --all-namespaces --level=error || true
+          kubectl get pods -A || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true

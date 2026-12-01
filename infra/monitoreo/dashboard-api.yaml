@@ -1,0 +1,47 @@
+# Dashboard de Grafana como código: el sidecar lo carga solo porque tiene la etiqueta grafana_dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-api
+  namespace: monitoreo
+  labels:
+    grafana_dashboard: "1"
+data:
+  api.json: |
+    {
+      "title": "API · tráfico, errores y SLO",
+      "uid": "api-slo",
+      "timezone": "browser",
+      "refresh": "15s",
+      "time": { "from": "now-30m", "to": "now" },
+      "panels": [
+        {
+          "type": "timeseries", "title": "Pedidos por segundo según código",
+          "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+          "targets": [{ "expr": "sum by (codigo) (rate(http_requests_total{ruta=\"/\"}[1m]))", "legendFormat": "{{codigo}}" }]
+        },
+        {
+          "type": "timeseries", "title": "Proporción de errores 5xx (1m y 1h)",
+          "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "percentunit" } },
+          "targets": [
+            { "expr": "api:errores:ratio_1m", "legendFormat": "1m" },
+            { "expr": "api:errores:ratio_1h", "legendFormat": "1h" }
+          ]
+        },
+        {
+          "type": "timeseries", "title": "Latencia p95",
+          "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "s" } },
+          "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{ruta=\"/\"}[5m])))", "legendFormat": "p95" }]
+        },
+        {
+          "type": "stat", "title": "Disponibilidad (1h) vs SLO 99,9 %",
+          "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+          "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 3,
+            "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "green", "value": 0.999 } ] } } },
+          "targets": [{ "expr": "1 - api:errores:ratio_1h" }]
+        }
+      ],
+      "schemaVersion": 39
+    }

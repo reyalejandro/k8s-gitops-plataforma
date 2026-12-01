@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - secreto.sops.yaml # cifrado con SOPS + age; scripts/cifrar-secreto.sh lo genera
+  - chart.yaml
+  - api.yaml
