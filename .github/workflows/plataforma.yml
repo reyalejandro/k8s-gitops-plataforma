@@ -4,6 +4,7 @@ name: Plataforma
 
 on:
   push:
+    paths-ignore: ["**.md", "site/**", ".github/workflows/pages.yml"] # la documentación no redespliega la plataforma
   pull_request:
   workflow_dispatch:
 

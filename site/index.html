@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8s GitOps Platform</title>
+<meta name="description" content="A Kubernetes platform rebuilt on every push: signed image, Flux GitOps over OCI, SOPS secrets, Prometheus alerts and a chaos test in CI.">
+<style>
+:root{--bg:#0f1419;--panel:#171e26;--line:#2a3542;--text:#e6edf3;--muted:#9aa7b4;--accent:#4fb3ff;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media (prefers-color-scheme:light){:root{--bg:#f7f9fb;--panel:#fff;--line:#d5dde5;--text:#1b2733;--muted:#5a6876;--accent:#0969da;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:1}
+nav div,main{max-width:960px;margin:0 auto;padding:0 16px}
+nav div{display:flex;gap:20px;align-items:center;height:52px}
+nav b{margin-right:auto}
+a{color:var(--accent)}
+nav a{text-decoration:none}
+section{padding:40px 0;border-bottom:1px solid var(--line)}
+h1{font-size:clamp(1.6rem,4vw,2.3rem);line-height:1.2;margin:0 0 12px}
+h2{font-size:1.5rem;margin:0 0 16px}
+h3{font-size:1.1rem;margin:28px 0 8px}
+p{color:var(--muted);max-width:70ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:16px 0}
+pre{margin:0;overflow-x:auto;font:13px/1.5 var(--mono);white-space:pre}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+.scroll{overflow-x:auto}
+code{font-family:var(--mono);font-size:.9em}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--text);font:600 13px system-ui,sans-serif}
+svg .sub{fill:var(--muted);font-weight:400;font-size:12px}
+.diagram{overflow-x:auto}.diagram svg{min-width:760px}
+svg rect.box{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+svg path{stroke:var(--accent);stroke-width:2;fill:none;stroke-dasharray:6 6;animation:flow 1.2s linear infinite}
+svg rect.step{animation:pulse 8s infinite;opacity:.25}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes pulse{0%,8%{fill:var(--accent);opacity:.35}16%,100%{opacity:0}}
+#chaos-log span{display:block}
+@media (prefers-reduced-motion:reduce){svg path,svg rect.step{animation:none}svg rect.step{opacity:0}}
+</style>
+</head>
+<body>
+<nav><div><b>k8s-gitops-plataforma</b><a href="#home">Home</a><a href="#about">About</a><a href="https://github.com/reyalejandro/k8s-gitops-plataforma">Repo</a></div></nav>
+<main>
+
+<section id="home">
+  <h1>A Kubernetes platform that proves it works on every push</h1>
+  <p>Each commit builds a signed container image, spins up a fresh Kubernetes cluster in GitHub Actions, lets Flux deploy monitoring and the app, then <strong>breaks the app on purpose</strong>. The pipeline only goes green if Prometheus fires the alert.</p>
+  <p><a href="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/workflows/plataforma.yml"><img src="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/workflows/plataforma.yml/badge.svg" alt="CI status"></a></p>
+
+  <div class="panel diagram" aria-label="Pipeline stages">
+    <svg viewBox="0 0 900 190" role="img" aria-labelledby="dg">
+      <title id="dg">Pipeline: quality, image, verify and deploy, Flux, chaos test, alert</title>
+      <path d="M140 60 H170 M290 60 H320 M440 60 H470 M590 60 H620 M740 60 H760"/>
+      <g>
+        <rect class="box" x="20" y="25" width="120" height="70" rx="8"/><rect class="step" x="20" y="25" width="120" height="70" rx="8" style="animation-delay:0s"/>
+        <text x="80" y="55" text-anchor="middle">Quality</text><text class="sub" x="80" y="75" text-anchor="middle">unittest · kubeconform</text>
+      </g>
+      <g>
+        <rect class="box" x="170" y="25" width="120" height="70" rx="8"/><rect class="step" x="170" y="25" width="120" height="70" rx="8" style="animation-delay:1.3s"/>
+        <text x="230" y="55" text-anchor="middle">Image</text><text class="sub" x="230" y="75" text-anchor="middle">Trivy · SBOM · cosign</text>
+      </g>
+      <g>
+        <rect class="box" x="320" y="25" width="120" height="70" rx="8"/><rect class="step" x="320" y="25" width="120" height="70" rx="8" style="animation-delay:2.6s"/>
+        <text x="380" y="55" text-anchor="middle">Verify + kind</text><text class="sub" x="380" y="75" text-anchor="middle">signature · registry</text>
+      </g>
+      <g>
+        <rect class="box" x="470" y="25" width="120" height="70" rx="8"/><rect class="step" x="470" y="25" width="120" height="70" rx="8" style="animation-delay:3.9s"/>
+        <text x="530" y="55" text-anchor="middle">Flux (OCI)</text><text class="sub" x="530" y="75" text-anchor="middle">SOPS · Helm</text>
+      </g>
+      <g>
+        <rect class="box" x="620" y="25" width="120" height="70" rx="8"/><rect class="step" x="620" y="25" width="120" height="70" rx="8" style="animation-delay:5.2s"/>
+        <text x="680" y="55" text-anchor="middle">Chaos test</text><text class="sub" x="680" y="75" text-anchor="middle">50 % errors</text>
+      </g>
+      <g>
+        <rect class="box" x="760" y="25" width="120" height="70" rx="8"/><rect class="step" x="760" y="25" width="120" height="70" rx="8" style="animation-delay:6.5s"/>
+        <text x="820" y="55" text-anchor="middle">Alert firing</text><text class="sub" x="820" y="75" text-anchor="middle">→ runbook</text>
+      </g>
+      <text class="sub" x="20" y="135">GitHub Actions · ubuntu-24.04 runner · kind cluster with a local registry (kind-registry:5000)</text>
+      <text class="sub" x="20" y="160">Flux applies "infra" (kube-prometheus-stack 94.4.0) first, then "apps" (encrypted secret + API HelmRelease)</text>
+    </svg>
+  </div>
+
+  <h3>Real output of the last green run</h3>
+  <p>From run <a href="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46747995363">46747995363</a> (December 1, 2026). Press replay to watch the alert go from inactive to firing at real timestamps.</p>
+  <div class="panel">
+    <pre id="chaos-log" aria-live="polite"></pre>
+  </div>
+  <button id="replay" type="button">Replay chaos test</button>
+</section>
+
+<section id="about">
+  <h2>About</h2>
+  <h3>What it is</h3>
+  <p>A portfolio project (December 2026) showing an end-to-end Kubernetes delivery platform that is rebuilt and tested from zero in CI. It answers three questions most teams never verify: is the running image the one we tested, are our secrets safe in Git, and would our monitoring actually catch an outage?</p>
+
+  <h3>Architecture</h3>
+  <ol>
+    <li><strong>quality</strong>: 6 <code>unittest</code> HTTP tests of the Python API, <code>helm lint</code>, and <code>kubeconform -strict</code> on the rendered chart.</li>
+    <li><strong>image</strong>: build once (tag = commit SHA), push to GHCR, Trivy blocks fixable HIGH/CRITICAL vulnerabilities, SPDX SBOM, keyless cosign signature.</li>
+    <li><strong>deploy</strong>: <code>cosign verify</code> with the exact workflow identity, kind cluster with a local registry, image copied by digest, a fresh age key and a random token encrypted with SOPS, the chart and the whole config pushed as OCI artifacts, then Flux reconciles <code>infra</code> and <code>apps</code>.</li>
+    <li><strong>chaos test</strong>: turn on 50 % errors through an authenticated admin endpoint, generate traffic and wait (up to 6 min) for the <code>ApiErroresAltos</code> alert to be <em>firing</em>; then repair the API.</li>
+  </ol>
+  <p>Honest limits: kind's default network (kindnet) does not enforce NetworkPolicy, and without metrics-server the HPA cannot scale, so CI ran a single API pod.</p>
+
+  <h3>Tools</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Tool</th><th>What it is</th><th>What it does here</th><th>Why it matters</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes</td><td>Container orchestrator</td><td>Runs the API, monitoring and Flux</td><td>Declarative deploys with self-healing</td></tr>
+      <tr><td>kind</td><td>Kubernetes inside Docker</td><td>Throwaway cluster in the CI runner</td><td>A real cluster for tests at no cost</td></tr>
+      <tr><td>Flux</td><td>CNCF GitOps toolkit</td><td>Pulls config from an OCIRepository and applies it with Kustomize and Helm</td><td>The cluster converges to what is versioned</td></tr>
+      <tr><td>Helm</td><td>Kubernetes package manager</td><td>API chart (published as OCI) and kube-prometheus-stack</td><td>Versioned, reusable app packages</td></tr>
+      <tr><td>Kustomize</td><td>YAML composition</td><td>Builds <code>infra/</code> and <code>apps/dev/</code>; Flux substitutes <code>${IMAGE_TAG}</code></td><td>Reuse manifests without templating</td></tr>
+      <tr><td>kubeconform</td><td>Schema validator</td><td>Strict validation of rendered manifests</td><td>Catch invalid YAML before the cluster does</td></tr>
+      <tr><td>Docker / Buildx, GHCR</td><td>Image build and registry</td><td>Multi-stage, non-root image tagged with the commit</td><td>Immutable artifact: build once, deploy by digest</td></tr>
+      <tr><td>Trivy</td><td>Vulnerability scanner</td><td>Fails the build on fixable HIGH/CRITICAL CVEs</td><td>No known-vulnerable images shipped</td></tr>
+      <tr><td>Syft (sbom-action)</td><td>SBOM generator</td><td>SPDX inventory kept as a run artifact</td><td>Know what is inside when a new CVE appears</td></tr>
+      <tr><td>cosign (Sigstore)</td><td>Artifact signing</td><td>Keyless sign, then verify identity and issuer before deploy</td><td>Only this pipeline's images get deployed</td></tr>
+      <tr><td>SOPS + age</td><td>File encryption</td><td>Encrypts the Secret's data; Flux decrypts it in-cluster</td><td>Secrets can live in Git safely</td></tr>
+      <tr><td>Prometheus, Alertmanager, Grafana</td><td>Monitoring stack (kube-prometheus-stack 94.4.0)</td><td>Scrapes <code>/metrics</code>, evaluates SLO rules, fires alerts; dashboard as code</td><td>Detect failures from metrics, not from users</td></tr>
+      <tr><td>Python + prometheus-client, unittest</td><td>App and tests</td><td>API with health, readiness, metrics and chaos mode</td><td>A small, instrumented workload</td></tr>
+      <tr><td>GitHub Actions, GitHub Pages</td><td>CI/CD and static hosting</td><td>Three chained jobs; this page</td><td>Everything automated on each push</td></tr>
+      <tr><td>Make, curl, jq, Mermaid</td><td>Helpers</td><td><code>make todo</code>, chaos script queries, README diagram</td><td>One command to reproduce locally</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Methodologies</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Practice</th><th>How it is applied</th></tr></thead>
+    <tbody>
+      <tr><td>GitOps</td><td>Desired state is in the repo; Flux reconciles it, nobody runs kubectl apply by hand on the app</td></tr>
+      <tr><td>Infrastructure as Code</td><td>Cluster entry point, monitoring, alerts, dashboard and app are versioned files</td></tr>
+      <tr><td>DevSecOps / shift-left</td><td>Scan, SBOM, signing, encrypted secret and Pod Security "restricted" run inside the pipeline</td></tr>
+      <tr><td>Supply-chain security</td><td>Deploy by digest, build provenance, keyless signature verified before deploy</td></tr>
+      <tr><td>SRE: SLO and error budget</td><td>99.9 % SLO, recording rules over 1m/5m/1h, multi-window fast-burn alert</td></tr>
+      <tr><td>Chaos engineering</td><td>CI injects failures and passes only if the alert fires</td></tr>
+      <tr><td>Runbooks and blameless postmortems</td><td>Every alert links a runbook that ends asking for a blameless postmortem</td></tr>
+      <tr><td>Least privilege</td><td>Per-job workflow permissions; non-root, read-only, no capabilities, no service account token</td></tr>
+      <tr><td>12-factor</td><td>Config from env vars, logs to stdout, graceful SIGTERM shutdown</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>How to run it</h3>
+  <div class="panel"><pre>git clone https://github.com/reyalejandro/k8s-gitops-plataforma
+cd k8s-gitops-plataforma
+make todo      # needs Docker, kind, kubectl, helm, flux, sops and age</pre></div>
+  <p>No local tools? Fork the repo and run the "Plataforma" workflow from the Actions tab. Full documentation (in Spanish) is in the <a href="https://github.com/reyalejandro/k8s-gitops-plataforma#readme">README</a>.</p>
+</section>
+</main>
+<script>
+const lines=[
+["ok","helmrelease/kube-prometheus-stack  94.4.0  Ready  install succeeded"],
+["ok","helmrelease/api  1.0.0+b9f4e9d18ebe  Ready  install succeeded"],
+["","1) Prometheus discovered the API: 1 pod with metrics"],
+["","2) Chaos mode on: {\"tasa_error\": 0.5}"],
+["","3) Waiting for ApiErroresAltos:"],
+["","   21:27:55 inactive"],["","   21:28:05 inactive"],["","   21:28:15 inactive"],["","   21:28:25 inactive"],["","   21:28:35 inactive"],
+["warn","   21:28:45 pending"],["warn","   21:29:05 pending"],["warn","   21:29:25 pending"],["warn","   21:29:35 pending"],
+["bad","   21:29:45 FIRING  value 0.4928 (49 % of requests failing)"],
+["","   runbook: docs/runbooks/api-errores-altos.md"],
+["","4) API repaired (error rate 0)"],
+["ok","Chaos test OK: the failure was detected and the alert pointed to the runbook."]];
+const out=document.getElementById("chaos-log");
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let timer;
+function render(n){out.innerHTML="";lines.slice(0,n).forEach(([c,t])=>{const s=document.createElement("span");s.className=c;s.textContent=t;out.appendChild(s)})}
+function play(){clearInterval(timer);if(still){render(lines.length);return}let i=0;render(0);timer=setInterval(()=>{render(++i);if(i>=lines.length)clearInterval(timer)},450)}
+document.getElementById("replay").onclick=play;
+play();
+</script>
+</body>
+</html>
