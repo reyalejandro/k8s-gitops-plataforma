@@ -81,7 +81,7 @@ jobs:
           format: spdx-json
           artifact-name: sbom-api.spdx.json
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Firmar la imagen escaneada (sin claves: certificado de corta duración)
+      - name: "Firmar la imagen escaneada (sin claves: certificado de corta duración)"
         run: cosign sign --yes "${IMAGEN}@${{ steps.build.outputs.digest }}"
 
   despliegue:
