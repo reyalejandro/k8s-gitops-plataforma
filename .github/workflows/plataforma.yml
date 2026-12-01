@@ -118,9 +118,9 @@ jobs:
       - name: Herramientas de cifrado (age y SOPS con checksum)
         run: |
           sudo apt-get install -y -qq age >/dev/null
-          curl -sSfLo sops "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
+          curl -sSfLO "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
           curl -sSfL "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.checksums.txt" | grep "sops-${SOPS_VERSION}.linux.amd64$" | sha256sum -c -
-          sudo install sops /usr/local/bin/sops
+          sudo install "sops-${SOPS_VERSION}.linux.amd64" /usr/local/bin/sops
       - name: Llevar la imagen verificada al registry del clúster
         run: |
           docker pull "${IMAGEN}@${DIGEST}"
