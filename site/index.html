@@ -18,7 +18,7 @@ a{color:var(--accent)}
 nav a{text-decoration:none}
 section{padding:40px 0;border-bottom:1px solid var(--line)}
 h1{font-size:clamp(1.6rem,4vw,2.3rem);line-height:1.2;margin:0 0 12px}
-h2{font-size:1.5rem;margin:0 0 16px}
+h2{font-size:1.5rem;margin:28px 0 16px}
 h3{font-size:1.1rem;margin:28px 0 8px}
 p{color:var(--muted);max-width:70ch}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:16px 0}
@@ -84,8 +84,8 @@ svg rect.step{animation:pulse 8s infinite;opacity:.25}
     </svg>
   </div>
 
-  <h3>Real output of the last green run</h3>
-  <p>From run <a href="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46747995363">46747995363</a> (December 1, 2026). Press replay to watch the alert go from inactive to firing at real timestamps.</p>
+  <h2>Real output of a green CI run</h2>
+  <p>Taken from the log of run <a href="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46752371364">46752371364</a> (December 1, 2026, the latest green run when this page was updated). The first lines are condensed and translated from Spanish; the alert polling is complete, one check every 10 s. Press replay to watch the alert go from inactive to firing at the real timestamps.</p>
   <div class="panel">
     <pre id="chaos-log" aria-live="polite"></pre>
   </div>
@@ -100,11 +100,11 @@ svg rect.step{animation:pulse 8s infinite;opacity:.25}
   <h3>Architecture</h3>
   <ol>
     <li><strong>quality</strong>: 6 <code>unittest</code> HTTP tests of the Python API, <code>helm lint</code>, and <code>kubeconform -strict</code> on the rendered chart.</li>
-    <li><strong>image</strong>: build once (tag = commit SHA), push to GHCR, Trivy blocks fixable HIGH/CRITICAL vulnerabilities, SPDX SBOM, keyless cosign signature.</li>
+    <li><strong>image</strong>: build once (tag = commit SHA), push to GHCR, then Trivy scans it and stops the pipeline on fixable HIGH/CRITICAL vulnerabilities (the image is already in GHCR, but it is never signed or deployed), SPDX SBOM, keyless cosign signature.</li>
     <li><strong>deploy</strong>: <code>cosign verify</code> with the exact workflow identity, kind cluster with a local registry, image copied by digest, a fresh age key and a random token encrypted with SOPS, the chart and the whole config pushed as OCI artifacts, then Flux reconciles <code>infra</code> and <code>apps</code>.</li>
     <li><strong>chaos test</strong>: turn on 50 % errors through an authenticated admin endpoint, generate traffic and wait (up to 6 min) for the <code>ApiErroresAltos</code> alert to be <em>firing</em>; then repair the API.</li>
   </ol>
-  <p>Honest limits: kind's default network (kindnet) does not enforce NetworkPolicy, and without metrics-server the HPA cannot scale, so CI ran a single API pod.</p>
+  <p>Honest limits: kind's default network (kindnet) does not enforce NetworkPolicy, and without metrics-server the HPA cannot scale on CPU. It still enforces <code>minReplicas: 2</code> (that needs no metrics), and CI checks that the Deployment reaches 2 ready pods.</p>
 
   <h3>Tools</h3>
   <div class="scroll"><table>
@@ -113,11 +113,12 @@ svg rect.step{animation:pulse 8s infinite;opacity:.25}
       <tr><td>Kubernetes</td><td>Container orchestrator</td><td>Runs the API, monitoring and Flux</td><td>Declarative deploys with self-healing</td></tr>
       <tr><td>kind</td><td>Kubernetes inside Docker</td><td>Throwaway cluster in the CI runner</td><td>A real cluster for tests at no cost</td></tr>
       <tr><td>Flux</td><td>CNCF GitOps toolkit</td><td>Pulls config from an OCIRepository and applies it with Kustomize and Helm</td><td>The cluster converges to what is versioned</td></tr>
+      <tr><td>kubectl</td><td>Official Kubernetes CLI</td><td>Creates the namespace and version ConfigMap, applies the Flux entry point, waits for readiness, port-forwards in the chaos test, dumps diagnostics</td><td>Operate and query any cluster from a shell or script</td></tr>
       <tr><td>Helm</td><td>Kubernetes package manager</td><td>API chart (published as OCI) and kube-prometheus-stack</td><td>Versioned, reusable app packages</td></tr>
       <tr><td>Kustomize</td><td>YAML composition</td><td>Builds <code>infra/</code> and <code>apps/dev/</code>; Flux substitutes <code>${IMAGE_TAG}</code></td><td>Reuse manifests without templating</td></tr>
       <tr><td>kubeconform</td><td>Schema validator</td><td>Strict validation of rendered manifests</td><td>Catch invalid YAML before the cluster does</td></tr>
       <tr><td>Docker / Buildx, GHCR</td><td>Image build and registry</td><td>Multi-stage, non-root image tagged with the commit</td><td>Immutable artifact: build once, deploy by digest</td></tr>
-      <tr><td>Trivy</td><td>Vulnerability scanner</td><td>Fails the build on fixable HIGH/CRITICAL CVEs</td><td>No known-vulnerable images shipped</td></tr>
+      <tr><td>Trivy</td><td>Vulnerability scanner</td><td>Scans the image right after it is pushed to GHCR and fails the build on fixable HIGH/CRITICAL CVEs, before signing</td><td>A known-vulnerable image is never signed or deployed</td></tr>
       <tr><td>Syft (sbom-action)</td><td>SBOM generator</td><td>SPDX inventory kept as a run artifact</td><td>Know what is inside when a new CVE appears</td></tr>
       <tr><td>cosign (Sigstore)</td><td>Artifact signing</td><td>Keyless sign, then verify identity and issuer before deploy</td><td>Only this pipeline's images get deployed</td></tr>
       <tr><td>SOPS + age</td><td>File encryption</td><td>Encrypts the Secret's data; Flux decrypts it in-cluster</td><td>Secrets can live in Git safely</td></tr>
@@ -147,22 +148,24 @@ svg rect.step{animation:pulse 8s infinite;opacity:.25}
   <h3>How to run it</h3>
   <div class="panel"><pre>git clone https://github.com/reyalejandro/k8s-gitops-plataforma
 cd k8s-gitops-plataforma
-make todo      # needs Docker, kind, kubectl, helm, flux, sops and age</pre></div>
+make todo      # needs Docker, kind, kubectl, helm, flux, sops, age, curl and jq</pre></div>
   <p>No local tools? Fork the repo and run the "Plataforma" workflow from the Actions tab. Full documentation (in Spanish) is in the <a href="https://github.com/reyalejandro/k8s-gitops-plataforma#readme">README</a>.</p>
 </section>
 </main>
 <script>
 const lines=[
 ["ok","helmrelease/kube-prometheus-stack  94.4.0  Ready  install succeeded"],
-["ok","helmrelease/api  1.0.0+b9f4e9d18ebe  Ready  install succeeded"],
-["","1) Prometheus discovered the API: 1 pod with metrics"],
+["ok","helmrelease/api  1.0.0+f545530d82f4  Ready  install succeeded"],
+["","hpa/api  cpu: <unknown>/70%  min 2  max 5   (no metrics-server)"],
+["ok","deployment.apps/api  2/2 ready   (HPA applied minReplicas anyway)"],
+["","1) Prometheus discovered the API: already scraping 1 pod"],
 ["","2) Chaos mode on: {\"tasa_error\": 0.5}"],
 ["","3) Waiting for ApiErroresAltos:"],
-["","   21:27:55 inactive"],["","   21:28:05 inactive"],["","   21:28:15 inactive"],["","   21:28:25 inactive"],["","   21:28:35 inactive"],
-["warn","   21:28:45 pending"],["warn","   21:29:05 pending"],["warn","   21:29:25 pending"],["warn","   21:29:35 pending"],
-["bad","   21:29:45 FIRING  value 0.4928 (49 % of requests failing)"],
+["","   21:50:32 inactive"],["","   21:50:42 inactive"],["","   21:50:52 inactive"],["","   21:51:02 inactive"],["","   21:51:12 inactive"],["","   21:51:22 inactive"],
+["warn","   21:51:32 pending"],["warn","   21:51:42 pending"],["warn","   21:51:52 pending"],["warn","   21:52:02 pending"],["warn","   21:52:12 pending"],["warn","   21:52:22 pending"],
+["bad","   21:52:32 FIRING  value 0.4904 (49 % of requests failing)"],
 ["","   runbook: docs/runbooks/api-errores-altos.md"],
-["","4) API repaired (error rate 0)"],
+["","4) API repaired (error rate 0) on every pod"],
 ["ok","Chaos test OK: the failure was detected and the alert pointed to the runbook."]];
 const out=document.getElementById("chaos-log");
 const still=matchMedia("(prefers-reduced-motion: reduce)").matches;

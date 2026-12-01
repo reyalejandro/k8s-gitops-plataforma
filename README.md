@@ -49,8 +49,9 @@ flowchart LR
    inválidas), `helm lint` del chart y validación de los manifiestos renderizados con **kubeconform** (`-strict`,
    Kubernetes 1.33.0). En la corrida verde: `7 resources found - Valid: 5, Invalid: 0, Errors: 0, Skipped: 2`
    (los dos salteados son el `ServiceMonitor` y la `PrometheusRule`, CRDs sin esquema en kubeconform).
-2. **imagen**: construye la imagen una sola vez, etiquetada con el SHA del commit, y la publica en GHCR. **Trivy**
-   corta el pipeline si hay vulnerabilidades HIGH o CRITICAL con arreglo disponible. Se genera un **SBOM** SPDX
+2. **imagen**: construye la imagen una sola vez, etiquetada con el SHA del commit, y la publica en GHCR. Después
+   **Trivy** la escanea y corta el pipeline si hay vulnerabilidades HIGH o CRITICAL con arreglo disponible: la imagen
+   ya quedó en GHCR, pero sin firma, y el despliegue sólo acepta imágenes firmadas. Se genera un **SBOM** SPDX
    (queda como artefacto de la corrida) y se **firma** con cosign *keyless* (certificado de corta duración emitido
    para la identidad OIDC del workflow; no hay claves que guardar).
 3. **despliegue**:
@@ -71,19 +72,22 @@ flowchart LR
    `ApiErroresAltos` llegue a `firing`. Después repara la API.
 
 Resultado real de la corrida verde
-[46747995363](https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46747995363) (1 de diciembre de 2026):
+[46752371364](https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46752371364) (1 de diciembre de 2026),
+extracto del log:
 
 ```text
-helmrelease/kube-prometheus-stack  94.4.0              True  Helm install succeeded ... kube-prometheus-stack@94.4.0
-helmrelease/api                    1.0.0+b9f4e9d18ebe  True  Helm install succeeded for release dev/api.v1
-1) Prometheus descubrió la API:  1 pods con métricas
+horizontalpodautoscaler.autoscaling/api   Deployment/api   cpu: <unknown>/70%   2   5   1   14s
+deployment.apps/api   2/2     2            2           14s
+helmrelease/api                    1.0.0+f545530d82f4  True  Helm install succeeded for release dev/api.v1 ...
+helmrelease/kube-prometheus-stack  94.4.0              True  Helm install succeeded for release monitoreo/kube-prometheus ...
+1) Prometheus descubrió la API:  Prometheus ya raspa 1 pod(s) de la API
 2) Activo el modo caos (50 % de errores): {"tasa_error": 0.5}
-3) 21:27:55 inactiva … 21:28:45 pending … 21:29:45 firing
-   {"estado": "firing", "valor": "4.927726675427069e-01", "runbook": ".../docs/runbooks/api-errores-altos.md"}
+3) 21:50:32 inactiva … 21:51:32 pending … 21:52:32 firing
+   {"estado": "firing", "valor": "4.9038461538461536e-01", "runbook": ".../docs/runbooks/api-errores-altos.md"}
 Prueba de caos OK: la falla se detectó y la alerta llevó al runbook.
 ```
 
-Tiempos de esa corrida: calidad 11 s, imagen 1 min 7 s, despliegue 6 min 36 s.
+Tiempos de esa corrida: calidad 15 s, imagen 1 min 2 s, despliegue 5 min 54 s.
 
 ### Qué hay en el repo
 
@@ -102,7 +106,7 @@ Tiempos de esa corrida: calidad 11 s, imagen 1 min 7 s, despliegue 6 min 36 s.
 **Opción 1, sin instalar nada:** hacé un fork y corré el workflow «Plataforma» desde la pestaña *Actions*
 (*Run workflow*). Es exactamente lo que se prueba en cada push.
 
-**Opción 2, en tu máquina** (necesita Docker, kind, kubectl, helm, flux, sops y age):
+**Opción 2, en tu máquina** (necesita Docker, kind, kubectl, helm, flux, sops, age, curl y jq):
 
 ```bash
 git clone https://github.com/reyalejandro/k8s-gitops-plataforma && cd k8s-gitops-plataforma
@@ -137,10 +141,13 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 - **NetworkPolicy que kind no aplica.** El chart define entrada denegada por defecto (sólo el namespace propio y
   `monitoreo`), pero **kindnet, la red por defecto de kind, no implementa NetworkPolicy**: en este clúster la política
   existe pero no se hace cumplir. Para probarla haría falta un CNI como Calico o Cilium.
-- **HPA sin metrics-server.** kind no trae metrics-server, así que el HPA no puede leer el CPU y no escala. Como el
-  Deployment no fija `replicas` cuando el HPA está habilitado, en el CI corrió **un solo pod** (se ve en el log:
-  «1 pods con métricas»). La prueba de caos no depende de eso, pero el `PodDisruptionBudget` con `minAvailable: 1`
-  sobre un pod bloquearía el drenado de un nodo. Ver «Qué mejoraría».
+- **HPA sin metrics-server.** kind no trae metrics-server, así que el HPA no puede leer el CPU y **no escala por
+  carga**. Pero sí aplica el mínimo: si el Deployment tiene menos réplicas que `minReplicas` (2), el controlador lo
+  sube sin consultar métricas. El CI lo comprueba después del rollout (`kubectl wait` hasta 2 réplicas listas y
+  `kubectl get hpa/api deploy/api`). En la corrida 46752371364 se ve `cpu: <unknown>/70%` en el HPA (no hay métricas)
+  y `deployment.apps/api 2/2` (la columna REPLICAS del HPA todavía mostraba 1 porque su estado se actualiza en la
+  siguiente sincronización). Con 2 pods, el `PodDisruptionBudget` con `minAvailable: 1` deja drenar un nodo
+  de a uno. Ver «Qué mejoraría».
 - **Imagen endurecida**: multietapa, sin pip/setuptools en la final, usuario 10001, raíz de sólo lectura,
   `capabilities: drop ALL`, `seccomp RuntimeDefault`, sin token de service account, y namespace con Pod Security
   `restricted` (rechaza pods que no cumplan).
@@ -156,12 +163,13 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 | helm/kind-action | Acción de GitHub para kind | Crea el clúster `plataforma` con un registry local enganchado | Levantar kind en Actions en un paso |
 | Registry de contenedores (registry:2) | Servidor de imágenes OCI | `kind-registry:5000` guarda la imagen, el chart y la configuración | Que el clúster descargue artefactos sin salir a internet |
 | Flux | Herramienta GitOps de la CNCF | Lee la configuración del `OCIRepository` y aplica `infra` y `apps` con Kustomize y Helm | Que el clúster converja solo al estado declarado |
+| kubectl | CLI oficial de Kubernetes | Crea el namespace y el ConfigMap de la versión, aplica el punto de entrada de Flux, espera (`wait`, `rollout status`), hace `port-forward` en la prueba de caos y vuelca el diagnóstico | Operar y consultar cualquier clúster desde la terminal o un script |
 | Kustomize | Composición de manifiestos YAML | Arma `infra/` y `apps/dev/`; Flux sustituye `${IMAGE_TAG}` | Reusar manifiestos sin plantillas |
 | Helm | Gestor de paquetes de Kubernetes | Chart `charts/api` y chart de kube-prometheus-stack; `helm lint`, `helm package`, `helm push` OCI | Empaquetar y versionar aplicaciones de Kubernetes |
 | kubeconform | Validador de manifiestos contra esquemas | Valida en modo estricto lo que renderiza el chart | Detectar YAML inválido antes de llegar al clúster |
 | Docker / Buildx | Construcción de imágenes | Build multietapa de la API y copia de la imagen al registry de kind | Empaquetar la app con sus dependencias |
 | GHCR | Registry de contenedores de GitHub | Guarda la imagen firmada, etiquetada con el SHA del commit | Distribuir imágenes junto al código |
-| Trivy | Escáner de vulnerabilidades | Corta el pipeline con HIGH/CRITICAL que tengan arreglo | No publicar imágenes con fallas conocidas |
+| Trivy | Escáner de vulnerabilidades | Escanea la imagen ya publicada en GHCR y corta el pipeline con HIGH/CRITICAL que tengan arreglo, antes de firmarla | Que una imagen con fallas conocidas no se firme ni se despliegue |
 | Syft (anchore/sbom-action) | Generador de SBOM | Produce el inventario SPDX de paquetes de la imagen | Saber qué hay adentro cuando aparece una CVE nueva |
 | cosign (Sigstore) | Firma y verificación de artefactos | Firma keyless en `imagen` y `cosign verify` con identidad exacta en `despliegue` | Garantizar que lo que se despliega es lo que construyó este pipeline |
 | SOPS | Cifrado de archivos de configuración | Cifra sólo `data` del Secret de Kubernetes; Flux lo descifra en el clúster | Guardar secretos en Git sin exponerlos |
@@ -194,7 +202,7 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 | Runbooks | Cada alerta lleva `runbook_url` a `docs/runbooks/` |
 | Postmortem sin culpables | Los runbooks cierran pidiendo causa raíz, una prueba que la cubra y un postmortem sin culpables |
 | Artefacto inmutable («build once, deploy many») | La imagen se construye una vez, se etiqueta con el commit y se despliega por digest |
-| TDD liviano / pruebas automatizadas | Pruebas de la API antes de construir la imagen |
+| Pruebas automatizadas como compuerta | Las 6 pruebas de la API, `helm lint` y kubeconform corren en `calidad` y, si fallan, no se construye la imagen (no es TDD: las pruebas no se escribieron antes del código) |
 | 12-factor | Configuración por variables de entorno (`API_TOKEN`, `APP_VERSION`, `PORT`), logs a stdout, apagado ordenado con SIGTERM |
 
 ## Qué salió mal y cómo lo resolví
@@ -210,10 +218,16 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 5. **El cifrado del secreto fallaba sin mensaje.** `mktemp` creaba el archivo y `age-keygen -o` se niega a pisar uno
    existente, pero el error se tiraba a `/dev/null`. Ahora la clave se escribe en un directorio temporal nuevo y los
    errores se ven. Con eso la corrida 46747995363 quedó en verde.
+6. **Documenté mal el HPA.** Había escrito que sin metrics-server corría un solo pod, basándome en una línea del log
+   de la prueba de caos que sólo cuenta los pods que Prometheus ya raspó en ese momento. Una revisión lo marcó: el
+   HPA lleva el Deployment a `minReplicas` sin métricas. Ahora el CI comprueba las 2 réplicas y el script dice
+   exactamente lo que mide.
 
 ## Qué mejoraría
 
-- Instalar **metrics-server** en `infra` para que el HPA realmente escale, y probar el escalado con carga.
+- Instalar **metrics-server** en `infra` para que el HPA escale por CPU, y probar el escalado con carga.
+- Escanear con Trivy **antes** de publicar en GHCR (build local, escaneo y recién después push), para que una imagen
+  vulnerable ni siquiera llegue al registry.
 - Usar **Calico o Cilium** en kind para que la NetworkPolicy se haga cumplir, y agregar una prueba que demuestre que
   un pod de otro namespace no puede entrar.
 - Firmar también los artefactos OCI de configuración y del chart, y que Flux los **verifique** (`spec.verify`).
