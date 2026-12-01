@@ -15,7 +15,7 @@ sleep 3
 echo "1) Prometheus descubrió la API:"
 for i in $(seq 1 30); do
   up=$(curl -s "http://127.0.0.1:19090/api/v1/query" --data-urlencode 'query=up{namespace="dev",service="api"}' | jq -r '.data.result | length')
-  [ "$up" -gt 0 ] && { echo "   ${up} pods con métricas"; break; }
+  [ "$up" -gt 0 ] && { echo "   Prometheus ya raspa ${up} pod(s) de la API"; break; }
   [ "$i" = 30 ] && { echo "Prometheus no encontró la API" >&2; exit 1; }
   sleep 5
 done

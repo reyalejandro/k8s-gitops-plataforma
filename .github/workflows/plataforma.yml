@@ -145,6 +145,9 @@ jobs:
           kubectl -n flux-system wait kustomization/infra --for=condition=ready --timeout=12m
           kubectl -n flux-system wait kustomization/apps --for=condition=ready --timeout=6m
           kubectl -n dev rollout status deploy/api --timeout=3m
+          # Sin metrics-server el HPA igual sube el Deployment a minReplicas (2): lo comprobamos
+          kubectl -n dev wait deploy/api --for=jsonpath='{.status.readyReplicas}'=2 --timeout=3m
+          kubectl -n dev get hpa/api deploy/api
           flux get all -A
       - name: Prueba de caos
         run: bash scripts/prueba-caos.sh
