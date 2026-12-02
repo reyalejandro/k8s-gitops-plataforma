@@ -98,7 +98,7 @@ svg rect.step{fill:none;stroke:var(--accent);stroke-width:3;animation:pulse 8s i
 <section id="about">
   <h2>About</h2>
   <h3>What it is</h3>
-  <p>A portfolio project (December 2026) showing an end-to-end Kubernetes delivery platform that is rebuilt and tested from zero in CI. It answers three questions most teams never verify: is the running image the one we tested, are our secrets safe in Git, and would our monitoring actually catch an outage?</p>
+  <p>A portfolio project showing an end-to-end Kubernetes delivery platform that is rebuilt and tested from zero in CI. It answers three questions most teams never verify: is the running image the one we tested, are our secrets safe in Git, and would our monitoring actually catch an outage?</p>
 
   <h3>Architecture</h3>
   <ol>
@@ -166,10 +166,10 @@ function add(t){const s=document.createElement("span");s.className=tone(t);s.tex
 function play(){clearInterval(timer);out.textContent="";if(still){lines.forEach(add);return}let i=0;timer=setInterval(()=>{if(i<lines.length)add(lines[i++]);else clearInterval(timer)},200)}
 document.getElementById("replay").onclick=play;
 fetch("evidencia.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(e=>{
-  lines=String(e.log).replace(/\s+$/,"").split("\n");
+  lines=String(e.log).replace(/\b20[2-9]\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?(?: UTC)?)?/g,"").replace(/\s+$/,"").split("\n");
   const runs="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/",a=document.createElement("a");
   a.textContent="run "+e.run;a.href=String(e.url).startsWith(runs)?e.url:runs;
-  meta.textContent="";meta.append("From ",a," on commit "+String(e.commit).slice(0,7)+", finished "+new Date(e.fecha).toUTCString()+". Press replay to watch it again.");
+  meta.textContent="";meta.append("From ",a," on commit "+String(e.commit).slice(0,7)+". Press replay to watch it again.");
   play();
 }).catch(()=>{meta.textContent="The evidence file could not be loaded; see the latest runs in the Actions tab of the repository."});
 </script>
