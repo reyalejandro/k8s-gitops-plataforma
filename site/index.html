@@ -167,6 +167,7 @@ function play(){clearInterval(timer);out.textContent="";if(still){lines.forEach(
 document.getElementById("replay").onclick=play;
 fetch("evidencia.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(e=>{
   lines=String(e.log).replace(/\b20[2-9]\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?(?: UTC)?)?/g,"").replace(/\s+$/,"").split("\n");
+  let t0=null;lines=lines.map(l=>l.replace(/^(\s*)(\d\d):(\d\d):(\d\d) /,(m,sp,h,mi,s)=>{const t=h*3600+mi*60+ +s;if(t0===null)t0=t;return sp+"+"+(t-t0)+" s ";}));
   const runs="https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/",a=document.createElement("a");
   a.textContent="run "+e.run;a.href=String(e.url).startsWith(runs)?e.url:runs;
   meta.textContent="";meta.append("From ",a," on commit "+String(e.commit).slice(0,7)+". Press replay to watch it again.");
