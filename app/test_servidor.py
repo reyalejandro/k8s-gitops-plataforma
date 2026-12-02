@@ -51,6 +51,13 @@ class PruebasApi(unittest.TestCase):
         self.assertEqual(codigo, 200)
         self.assertIn('http_requests_total{codigo="200",ruta="/"}', cuerpo)
 
+    def test_rutas_desconocidas_no_crean_series_nuevas(self):
+        # Cada path distinto como etiqueta haría crecer la memoria sin límite (cardinalidad)
+        self.assertEqual(self.pedir("/no-existe-12345")[0], 404)
+        cuerpo = self.pedir("/metrics")[1]
+        self.assertNotIn("no-existe-12345", cuerpo)
+        self.assertIn('http_requests_total{codigo="404",ruta="otra"}', cuerpo)
+
     def test_caos_exige_token(self):
         self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST")[0], 401)
         self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST", token="otro")[0], 401)

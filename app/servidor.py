@@ -6,6 +6,7 @@
 - GET  /metrics     métricas en formato Prometheus
 - POST /admin/caos?tasa=0.5   activa errores simulados (requiere el token del secreto, cifrado con SOPS)
 """
+import hmac
 import json
 import os
 import random
@@ -50,8 +51,8 @@ class Manejador(BaseHTTPRequestHandler):
                 codigo, cuerpo = 500, {"error": "falla simulada (modo caos)"}
             else:
                 codigo, cuerpo = 200, {"mensaje": "hola desde la plataforma", "version": VERSION}
-        else:
-            codigo, cuerpo = 404, {"error": "no existe"}
+        else:  # rutas desconocidas comparten etiqueta: un path por serie haría crecer la memoria sin límite
+            codigo, cuerpo, ruta = 404, {"error": "no existe"}, "otra"
         LATENCIA.labels(ruta).observe(time.perf_counter() - inicio)
         PEDIDOS.labels(ruta, str(codigo)).inc()
         self._responder(codigo, cuerpo)
@@ -60,7 +61,8 @@ class Manejador(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path != "/admin/caos":
             return self._responder(404, {"error": "no existe"})
-        if not TOKEN or self.headers.get("Authorization") != f"Bearer {TOKEN}":
+        recibido = self.headers.get("Authorization", "").encode()
+        if not TOKEN or not hmac.compare_digest(recibido, f"Bearer {TOKEN}".encode()):  # tiempo constante
             return self._responder(401, {"error": "token inválido"})
         try:
             tasa = float(parse_qs(url.query).get("tasa", ["0"])[0])
