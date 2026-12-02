@@ -1,18 +1,15 @@
-replicas: 2
-
 image:
   repository: kind-registry:5000/api
   tag: dev
   pullPolicy: IfNotPresent
 
-puerto: 8080
+puerto: 8080 # la app lo lee de PORT
 
 resources:
   requests: { cpu: 50m, memory: 64Mi }
   limits: { memory: 128Mi }
 
-autoescalado:
-  habilitado: true
+autoescalado: # el HPA decide las réplicas (el Deployment no fija replicas)
   minimo: 2
   maximo: 5
   cpuObjetivo: 70
@@ -21,7 +18,6 @@ autoescalado:
 secretoToken: api-token
 
 monitoreo:
-  habilitado: true
   # SLO de disponibilidad: 99.9 % de pedidos sin error 5xx
   slo: 0.999
   runbooks: https://github.com/reyalejandro/k8s-gitops-plataforma/blob/main/docs/runbooks

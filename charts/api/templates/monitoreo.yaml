@@ -1,4 +1,3 @@
-{{- if .Values.monitoreo.habilitado }}
 {{- $presupuesto := subf 1.0 .Values.monitoreo.slo }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -52,4 +51,3 @@ spec:
           annotations:
             summary: "Prometheus no puede leer las métricas de la API"
             runbook_url: {{ .Values.monitoreo.runbooks }}/api-sin-respuesta.md
-{{- end }}

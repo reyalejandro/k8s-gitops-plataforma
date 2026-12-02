@@ -1,10 +1,10 @@
 # Imagen de la API: dependencias en una etapa aparte, final sin pip ni herramientas de build, usuario no root.
-FROM python:3.13-slim AS dependencias
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS dependencias
 WORKDIR /deps
 COPY requirements.txt .
 RUN pip install --no-cache-dir --target=/deps/site -r requirements.txt
 
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/deps/site
 # Parches de seguridad del sistema y fuera pip/setuptools: en ejecución no se instala nada, y sus dependencias
 # internas (urllib3, msgpack) aparecían con vulnerabilidades en Trivy.
@@ -19,5 +19,4 @@ COPY servidor.py /app/servidor.py
 WORKDIR /app
 USER 10001
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"
 ENTRYPOINT ["python", "/app/servidor.py"]

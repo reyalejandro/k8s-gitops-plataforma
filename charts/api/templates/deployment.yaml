@@ -4,9 +4,6 @@ metadata:
   name: {{ .Release.Name }}
   labels: {{- include "api.etiquetas" . | nindent 4 }}
 spec:
-  {{- if not .Values.autoescalado.habilitado }}
-  replicas: {{ .Values.replicas }}
-  {{- end }}
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -31,6 +28,7 @@ spec:
             - { name: http, containerPort: {{ .Values.puerto }} }
           env:
             - { name: APP_VERSION, value: {{ .Values.image.tag | quote }} }
+            - { name: PORT, value: {{ .Values.puerto | quote }} }
             - name: API_TOKEN
               valueFrom:
                 secretKeyRef: { name: {{ .Values.secretoToken }}, key: API_TOKEN }
