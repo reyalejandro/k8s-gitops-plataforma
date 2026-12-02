@@ -34,7 +34,7 @@ espera() {
 
 echo "1) Prometheus descubrió la API:"
 for i in $(seq 1 30); do
-  up=$(curl -s "http://127.0.0.1:19090/api/v1/query" --data-urlencode 'query=up{namespace="dev",service="api"}' \
+  up=$(curl -s "http://127.0.0.1:19090/api/v1/query" --data-urlencode 'query=up{namespace="dev",service="api"} == 1' \
     | jq -r '.data.result | length' 2>/dev/null || true)
   [ "${up:-0}" -gt 0 ] && { echo "   Prometheus ya raspa ${up} pod(s) de la API"; break; }
   [ "$i" = 30 ] && { echo "Prometheus no encontró la API" >&2; exit 1; }

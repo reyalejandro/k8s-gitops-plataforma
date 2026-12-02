@@ -68,7 +68,8 @@ flowchart LR
    (queda como artefacto de la corrida) y se **firma** con cosign *keyless* (certificado de corta duración emitido
    para la identidad OIDC del workflow; no hay claves que guardar).
 3. **despliegue**:
-   - `cosign verify` con la identidad exacta del workflow y el emisor de GitHub: si la firma no coincide, no se despliega.
+   - `cosign verify` con la identidad exacta del workflow (archivo y ref de la corrida: en `main` no acepta
+     firmas de un PR ni de otra rama) y el emisor de GitHub: si la firma no coincide, no se despliega.
    - **kind** con un registry local (`kind-registry:5000`), Helm, la CLI de Flux, **age** y **SOPS** (bajado del
      release oficial y verificado contra un sha256 fijado en el workflow).
    - La imagen verificada (por digest) se copia al registry del clúster.
@@ -148,6 +149,8 @@ La misma imagen escaneada y firmada corre en Google Cloud Run:
   repositorio `portfolio`) sin cambiarla (`docker buildx imagetools create` conserva el digest) y la despliega por
   digest como el servicio `api-demo`. La URL la asigna Cloud Run al crear el servicio. Después comprueba que `/`
   responde la versión de este commit con el header CORS de la página y que `POST /admin/caos` responde 401.
+- `demo.yml` repite una vez por día el chequeo de `/` (que responda una versión y el header CORS); si falla, GitHub
+  notifica la corrida fallida. GitHub pausa los workflows programados de un repo público tras 60 días sin actividad.
 - **Sin claves**: entra con Workload Identity Federation (pool `github`), cuyo proveedor sólo acepta tokens que
   cumplen `assertion.repository=='reyalejandro/k8s-gitops-plataforma' && assertion.ref=='refs/heads/main'`, como la
   cuenta `github-deploy`: `roles/run.admin` y `roles/artifactregistry.writer` a nivel proyecto, y
@@ -215,7 +218,7 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 | GHCR | Registry de contenedores de GitHub | Guarda la imagen firmada, etiquetada con el SHA del commit | Distribuir imágenes junto al código |
 | Trivy | Escáner de vulnerabilidades | Escanea la imagen ya publicada en GHCR y corta el pipeline con HIGH/CRITICAL que tengan arreglo, antes de firmarla | Que una imagen con fallas conocidas no se firme ni se despliegue |
 | Syft (anchore/sbom-action) | Generador de SBOM | Produce el inventario SPDX de paquetes de la imagen | Saber qué hay adentro cuando aparece una CVE nueva |
-| cosign (Sigstore) | Firma y verificación de artefactos | Firma keyless en `imagen` y `cosign verify` con identidad exacta en `despliegue` y en `demo-cloud-run` | Garantizar que lo que se despliega es lo que construyó este pipeline |
+| cosign (Sigstore) | Firma y verificación de artefactos | Firma keyless en `imagen` y `cosign verify` con identidad exacta (workflow y ref) en `despliegue` y en `demo-cloud-run` | Garantizar que lo que se despliega es lo que construyó este pipeline |
 | SOPS | Cifrado de archivos de configuración | Cifra sólo `data` del Secret de Kubernetes; Flux lo descifra en el clúster | Guardar secretos en Git sin exponerlos |
 | age | Herramienta de cifrado moderna y simple | Genera el par de claves efímero que usa SOPS | Claves pequeñas y fáciles de manejar |
 | kube-prometheus-stack | Chart con Prometheus Operator, Prometheus, Alertmanager y Grafana | Monitoreo completo, versión fija 94.4.0 | Métricas, alertas y dashboards estándar en Kubernetes |

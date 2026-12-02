@@ -1,0 +1,24 @@
+# La demo en Cloud Run sólo se comprueba al desplegarla: esto la vuelve a mirar una vez por día. Si falla, GitHub
+# avisa por correo como cualquier corrida programada que sale roja.
+name: Demo
+
+on:
+  schedule:
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  chequeo:
+    if: github.repository == 'reyalejandro/k8s-gitops-plataforma'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: "/ responde con versión y con el header CORS de la página"
+        shell: bash
+        run: |
+          url=https://api-demo-216798624192.us-central1.run.app
+          cuerpo=$(curl -fsS --retry 5 --retry-all-errors -D "${RUNNER_TEMP}/cabeceras" "${url}/")
+          jq -e '.version | length > 0' <<< "$cuerpo"
+          grep -qi '^access-control-allow-origin: https://reyalejandro.github.io' "${RUNNER_TEMP}/cabeceras"

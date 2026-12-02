@@ -164,7 +164,7 @@ secretos: usa el token del propio workflow. Jobs:
    de la imagen, Trivy la escanea y corta con
    HIGH/CRITICAL que tengan arreglo, genera el SBOM y la firma con cosign sin claves. Un pull request desde un fork
    corre sólo `calidad`.
-3. `despliegue`: `cosign verify` con la identidad exacta del workflow, kind con registry (`helm/kind-action`), Helm,
+3. `despliegue`: `cosign verify` con la identidad exacta del workflow y la ref de la corrida, kind con registry (`helm/kind-action`), Helm,
    Flux, age y SOPS con su sha256, copia la imagen verificada al registry del clúster y corre el mismo
    `make desplegar` que en local (sin rehacer la imagen). Comprueba que el HPA lleva la API a 2 réplicas (`c62fc3e`),
    corre la prueba de caos y guarda la salida como artefacto `evidencia`.
@@ -210,7 +210,7 @@ logs, sin techo.
 El job `demo-cloud-run` corre sólo en `main` de este repo, después de `despliegue` (firma verificada y prueba de caos
 en verde):
 
-1. `cosign verify` de la imagen de GHCR con la identidad exacta del workflow.
+1. `cosign verify` de la imagen de GHCR con la identidad exacta del workflow en `main`.
 2. `google-github-actions/auth` cambia el token OIDC del workflow por credenciales de `github-deploy`, y
    `setup-gcloud` instala gcloud con versión fija.
 3. Copia la imagen a Artifact Registry sin cambiarla: `docker buildx imagetools create` conserva el digest.
@@ -218,6 +218,9 @@ en verde):
    concurrencia 20, `APP_VERSION` con el commit corto y acceso público.
 5. Comprueba que `/` responde la versión de este commit con el header CORS de la página y que `POST /admin/caos`
    responde 401, y deja la URL en el resumen de la corrida.
+
+Como eso sólo pasa al desplegar, `.github/workflows/demo.yml` repite una vez por día el chequeo de `/` (que
+responda una versión y el header CORS de la página) y también se puede correr a mano desde *Actions*.
 
 Es pública, pero lo único que hace algo sin token es GET: `POST /admin/caos` responde 401 porque en Cloud Run no hay
 `API_TOKEN`. Para que la página (otro origen) pueda llamarla con `fetch`, la API responde con
@@ -231,8 +234,3 @@ curl -X POST -H 'Content-Length: 0' 'https://api-demo-216798624192.us-central1.r
 ```
 
 La primera llamada puede tardar unos segundos: si no hubo tráfico, el servicio está apagado y arranca.
-
-## 13. Lo que salió mal en el camino
-
-Los errores del camino, con el commit que arregló cada uno, están en
-[Qué salió mal y cómo lo resolví](../README.md#qué-salió-mal-y-cómo-lo-resolví), en el README.
