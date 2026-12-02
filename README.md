@@ -11,8 +11,13 @@
 > is told to fail 50 % of requests and the job only passes if Prometheus fires the `ApiErroresAltos` alert, which
 > links to a runbook, and the alert resolves after the API is repaired. Project page (English), with the real output of
 > the latest green run: https://reyalejandro.github.io/k8s-gitops-plataforma/
+> The same signed image also runs as a **live demo on Google Cloud Run**
+> (https://api-demo-216798624192.us-central1.run.app), deployed from CI with keyless Workload Identity Federation.
 
 Proyecto de portfolio, diciembre de 2026. Autor: Alejandro Rey.
+
+**Cómo se arma de 0 a 100** (requisitos, orden de los archivos, comandos, salidas esperadas y errores del camino):
+[docs/paso-a-paso.md](docs/paso-a-paso.md).
 
 ## Qué resuelve
 
@@ -42,6 +47,7 @@ flowchart LR
   P --> X[Prueba de caos<br/>50 % de errores]
   X --> AL{{ApiErroresAltos<br/>firing}}
   AL --> RB[runbook]
+  B -->|sólo main| D[demo-cloud-run<br/>Artifact Registry · Cloud Run]
 ```
 
 ### Paso a paso (lo que hace `.github/workflows/plataforma.yml`)
@@ -95,6 +101,7 @@ flowchart LR
 | `site/` | Página del proyecto en GitHub Pages (en inglés); `pages.yml` le agrega la evidencia del CI |
 | `Makefile` | `make todo` en local; el CI usa su `make desplegar` |
 | `docs/runbooks/` | Un runbook por alerta: qué significa, cómo confirmar, cómo mitigar |
+| `docs/paso-a-paso.md` | Cómo reconstruir el proyecto de 0 a 100 |
 
 ## Inicio rápido
 
@@ -124,6 +131,26 @@ cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && 
 > Aclaración honesta: el CI corre `make desplegar`, pero crea el clúster con `helm/kind-action` y copia la imagen ya
 > firmada en lugar de construirla: `make cluster` (`scripts/kind-local.sh`, receta oficial de kind para un registry
 > local) y `make imagen` no se ejecutan en el CI.
+
+## Demo en vivo en Cloud Run
+
+La misma imagen escaneada y firmada corre en Google Cloud Run:
+**https://api-demo-216798624192.us-central1.run.app** (la página del proyecto tiene botones `GET /` y `GET /metrics`).
+
+- El job `demo-cloud-run` corre sólo en `main`, después de `imagen`: copia la imagen de GHCR a Artifact Registry
+  (`us-central1`, repositorio `portfolio`) y la despliega como el servicio `api-demo`. La URL la asigna Cloud Run al
+  crear el servicio.
+- **Sin claves**: entra con Workload Identity Federation (pool `github`), que sólo acepta tokens de
+  `reyalejandro/k8s-gitops-plataforma` en `refs/heads/main`, como la cuenta `github-deploy` (`run.admin` y
+  `artifactregistry.writer`). La API corre con la cuenta `api-runtime`, sin permisos.
+- **Costo acotado**: máximo 1 instancia, escala a cero sin tráfico (la primera llamada tarda unos segundos), región
+  `us-central1` por precio de nivel 1 y un presupuesto de USD 1 con avisos al 50, 90 y 100 %.
+- **Pública sólo para leer**: lo único que hace algo sin token es GET. `POST /admin/caos` responde 401 porque en
+  Cloud Run no hay token. La API permite `fetch` desde `https://reyalejandro.github.io` (CORS).
+- El chequeo del CI llama a `/` y no a `/healthz`: Cloud Run reserva las rutas que terminan en «z» y responde 404.
+
+La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez fuera del repo; está descrita en el
+[paso a paso](docs/paso-a-paso.md#12-la-demo-en-vivo-en-cloud-run).
 
 ## Decisiones
 
@@ -185,7 +212,11 @@ cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && 
 | Grafana | Visualización | Dashboard como código: tráfico por código, errores 1m/1h, latencia p95, disponibilidad vs SLO | Ver el estado del servicio de un vistazo |
 | Python + prometheus-client | Lenguaje y biblioteca de métricas | API con `/healthz`, `/readyz`, `/metrics` y modo caos | App de ejemplo instrumentada |
 | unittest | Framework de pruebas de la biblioteca estándar | 7 pruebas HTTP contra el servidor real | Probar la API sin dependencias extra |
-| GitHub Actions | CI/CD de GitHub | Tres jobs encadenados (`calidad` → `imagen` → `despliegue`) y la publicación de la página | Automatizar todo en cada push |
+| GitHub Actions | CI/CD de GitHub | `calidad` → `imagen` → `despliegue`, `demo-cloud-run` (sólo en `main`) y la publicación de la página | Automatizar todo en cada push |
+| Cloud Run | Servicio de Google Cloud que corre contenedores sin administrar servidores | Sirve la demo en vivo `api-demo` (`gcloud run deploy`), con máximo 1 instancia y escala a cero | Exponer la API real a quien visite la página, pagando sólo cuando se usa |
+| Artifact Registry | Registry de imágenes de Google Cloud | Repositorio `portfolio` en `us-central1` donde el CI copia la imagen firmada | Que Cloud Run descargue la imagen desde Google |
+| Workload Identity Federation | Federación de identidades de Google Cloud | Cambia el token OIDC del workflow por credenciales de `github-deploy`, sólo para este repo en `main` | Desplegar en Google Cloud sin claves guardadas en GitHub |
+| google-github-actions/auth | Acción oficial de Google para GitHub Actions | Hace el login con Workload Identity Federation en el job `demo-cloud-run` | Autenticarse en un paso, sin claves |
 | GitHub Pages | Hosting estático de GitHub | Publica `site/` con `pages.yml`, más la evidencia de la última corrida verde | Documentación pública del proyecto |
 | Make | Automatizador de tareas | `make todo`, `make caos`, `make grafana`, `make destruir`; el CI corre `make desplegar` | Un comando para reproducir todo en local |
 | jq / curl | Utilidades de JSON y HTTP | La prueba de caos consulta la API de Prometheus y la de la app | Scripts de verificación simples |
@@ -227,6 +258,8 @@ cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && 
    de la prueba de caos que sólo cuenta los pods que Prometheus ya raspó en ese momento. Una revisión lo marcó: el
    HPA lleva el Deployment a `minReplicas` sin métricas. Ahora el CI comprueba las 2 réplicas y el script dice
    exactamente lo que mide.
+7. **La primera demo en Cloud Run falló al comprobarse.** El despliegue terminó bien, pero el `curl` a `/healthz` dio
+   404 de Google: Cloud Run reserva las rutas que terminan en «z». Ahora el CI comprueba `/`.
 
 ## Qué mejoraría
 

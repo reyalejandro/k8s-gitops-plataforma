@@ -117,6 +117,10 @@ svg rect.step{fill:none;stroke:var(--accent);stroke-width:3;animation:pulse 8s i
   </ol>
   <p>Honest limits: kind's default network (kindnet) does not enforce NetworkPolicy, and without metrics-server the HPA cannot scale on CPU. It still enforces <code>minReplicas: 2</code> (that needs no metrics), and CI checks that the Deployment reaches 2 ready pods.</p>
 
+  <h3>Live demo on Cloud Run</h3>
+  <p>On <code>main</code>, the <code>demo-cloud-run</code> job copies the scanned and signed image from GHCR to Artifact Registry (<code>us-central1</code>, repository <code>portfolio</code>) and deploys it to Cloud Run as the <code>api-demo</code> service, at <a href="https://api-demo-216798624192.us-central1.run.app">api-demo-216798624192.us-central1.run.app</a>. There are no stored keys: <code>google-github-actions/auth</code> logs in through Workload Identity Federation (pool <code>github</code>), which only trusts this repository on <code>refs/heads/main</code>, as the <code>github-deploy</code> account (Cloud Run admin and Artifact Registry writer). The API runs as <code>api-runtime</code>, an account with no permissions.</p>
+  <p>Cost is capped: at most 1 instance, scale to zero when idle, the <code>us-central1</code> region for its tier-1 pricing, and a USD 1 budget with alerts at 50, 90 and 100 %. It is public for reading only: <code>POST /admin/caos</code> answers 401 because there is no token on Cloud Run. The CI health check calls <code>/</code>, because Cloud Run reserves paths ending in "z" and <code>/healthz</code> returns a Google 404.</p>
+
   <h3>Tools</h3>
   <div class="scroll" role="region" aria-label="Tools (scrollable)" tabindex="0"><table>
     <caption>Every tool in the project: what it is, what it does here and why it matters</caption>
@@ -136,7 +140,10 @@ svg rect.step{fill:none;stroke:var(--accent);stroke-width:3;animation:pulse 8s i
       <tr><td>SOPS + age</td><td>File encryption</td><td>Encrypts the Secret's data; Flux decrypts it in-cluster</td><td>Secrets can live in Git safely</td></tr>
       <tr><td>Prometheus, Alertmanager, Grafana</td><td>Monitoring stack (kube-prometheus-stack 94.4.0)</td><td>Scrapes <code>/metrics</code>, evaluates SLO rules, fires alerts; <code>promtool</code> unit-tests the rules; dashboard as code</td><td>Detect failures from metrics, not from users</td></tr>
       <tr><td>Python + prometheus-client, unittest</td><td>App and tests</td><td>API with health, readiness, metrics and chaos mode</td><td>A small, instrumented workload</td></tr>
-      <tr><td>GitHub Actions, GitHub Pages</td><td>CI/CD and static hosting</td><td>Three chained jobs; this page</td><td>Everything automated on each push</td></tr>
+      <tr><td>GitHub Actions, GitHub Pages</td><td>CI/CD and static hosting</td><td>quality → image → deploy, plus the Cloud Run demo on main; this page</td><td>Everything automated on each push</td></tr>
+      <tr><td>Cloud Run</td><td>Google Cloud serverless containers</td><td>Serves the live demo <code>api-demo</code>, max 1 instance, scales to zero</td><td>The real API, paying only when used</td></tr>
+      <tr><td>Artifact Registry</td><td>Google Cloud image registry</td><td>Holds the signed image copied from GHCR</td><td>Cloud Run pulls the image from Google</td></tr>
+      <tr><td>Workload Identity Federation, google-github-actions/auth</td><td>Keyless login from GitHub Actions to Google Cloud</td><td>Trades the workflow's OIDC token for <code>github-deploy</code> credentials, only for this repo on main</td><td>Deploy to the cloud with no stored keys</td></tr>
       <tr><td>Make, curl, jq, Mermaid</td><td>Helpers</td><td><code>make todo</code> (CI runs the same <code>make desplegar</code>), chaos script queries, README diagram</td><td>One command to reproduce locally</td></tr>
     </tbody>
   </table></div>
