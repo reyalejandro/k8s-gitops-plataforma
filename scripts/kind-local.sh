@@ -2,9 +2,10 @@
 # Clúster kind con un registry local (receta oficial de kind): adentro del clúster se llama kind-registry:5000
 # y desde tu máquina, localhost:5001.
 set -euo pipefail
-docker inspect kind-registry >/dev/null 2>&1 || docker run -d --restart=always -p 127.0.0.1:5001:5000 --network bridge --name kind-registry registry:2
+docker inspect kind-registry >/dev/null 2>&1 || docker run -d --restart=always -p 127.0.0.1:5001:5000 --network bridge --name kind-registry registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 
-cat <<'EOF' | kind create cluster --name plataforma --config=-
+# Se puede correr de nuevo: si el clúster ya existe, no lo vuelve a crear
+kind get clusters 2>/dev/null | grep -x plataforma >/dev/null || cat <<'EOF' | kind create cluster --name plataforma --config=-
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 containerdConfigPatches:

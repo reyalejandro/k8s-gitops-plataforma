@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Genera el token de la API, lo cifra con SOPS + age en apps/dev/secreto.sops.yaml y carga la clave privada
-# en el clúster (secreto sops-age) para que Flux pueda descifrarlo. El token en claro nunca toca el disco.
+# en el clúster (secreto sops-age) para que Flux pueda descifrarlo. El token en claro no se escribe en el repo
+# (en GitHub Actions queda en $GITHUB_ENV, enmascarado, para la prueba de caos).
 # En un equipo real: el archivo cifrado se commitea y la clave age vive en un gestor de secretos.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +13,9 @@ clave="$dir/age.agekey"
 age-keygen -o "$clave"
 publica=$(grep -o 'age1[0-9a-z]*' "$clave")
 
-token=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+# Si el clúster ya tiene el token se reusa: los pods en marcha lo leyeron al arrancar y no se reinician
+token=$(kubectl -n dev get secret api-token -o jsonpath='{.data.API_TOKEN}' 2>/dev/null | base64 -d || true)
+[ -n "$token" ] || token=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
 kubectl create secret generic api-token -n dev --from-literal=API_TOKEN="$token" --dry-run=client -o yaml \
   | grep -v creationTimestamp \
   | sops --encrypt --age "$publica" --encrypted-regex '^(data|stringData)$' --input-type yaml --output-type yaml /dev/stdin \
