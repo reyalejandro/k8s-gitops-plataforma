@@ -1,5 +1,6 @@
-# Publica la página del proyecto (site/) en GitHub Pages junto con la evidencia real de la última corrida verde de
-# «Plataforma» en main: site/evidencia.json, que la página lee con fetch y muestra como texto.
+# Publica la página del proyecto (site/) en GitHub Pages junto con la evidencia real de la última corrida de
+# «Plataforma» en main cuyo job «despliegue» (prueba de caos incluida) salió verde: site/evidencia.json, que la página
+# lee con fetch y muestra como texto. El artefacto «evidencia» sólo existe si ese job pasó.
 name: Página
 
 on:
@@ -21,11 +22,11 @@ concurrency:
 
 jobs:
   publicar:
-    # Sólo corridas verdes del propio repo (no de PRs de forks) llegan a la página
+    # Sólo corridas del propio repo (no de PRs de forks). No se exige que toda la corrida esté verde: una falla de la
+    # demo en Cloud Run no frena la evidencia del despliegue en kind.
     if: >-
       github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event != 'pull_request' &&
+      (github.event.workflow_run.event != 'pull_request' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -41,21 +42,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Evidencia de la última corrida verde de Plataforma en main
+      - name: Evidencia del último despliegue verde de Plataforma en main
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }} # vacío si no la disparó una corrida de Plataforma
         shell: bash
         run: |
-          ids="${RUN_ID:-$(gh run list -R "$GITHUB_REPOSITORY" -w plataforma.yml -b main -e push -s success -L 10 --json databaseId -q '.[].databaseId')}"
-          for id in $ids; do  # la más nueva que todavía conserve el artefacto (se guarda 90 días)
-            gh run download "$id" -R "$GITHUB_REPOSITORY" -n evidencia -D "$RUNNER_TEMP/evidencia" && break
+          encontrada=
+          for id in $RUN_ID $(gh run list -R "$GITHUB_REPOSITORY" -w plataforma.yml -b main -e push -L 20 --json databaseId -q '.[].databaseId'); do
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n evidencia -D "$RUNNER_TEMP/evidencia" && { encontrada=$id; break; }
           done
-          test -s "$RUNNER_TEMP/evidencia/evidencia.txt" || { echo "No hay evidencia de una corrida verde" >&2; exit 1; }
-          gh run view "$id" -R "$GITHUB_REPOSITORY" --json databaseId,headSha,updatedAt,url \
-            | jq --rawfile log "$RUNNER_TEMP/evidencia/evidencia.txt" '{run: .databaseId, commit: .headSha, fecha: .updatedAt, url, log: $log}' \
-            > site/evidencia.json
-          jq -r '"Evidencia de la corrida \(.run) (commit \(.commit[0:7]), \(.fecha))"' site/evidencia.json
+          if [ -n "$encontrada" ]; then
+            gh run view "$encontrada" -R "$GITHUB_REPOSITORY" --json databaseId,headSha,url \
+              | jq --rawfile log "$RUNNER_TEMP/evidencia/evidencia.txt" '{run: .databaseId, commit: .headSha, url, log: $log}' \
+              > site/evidencia.json
+          else # los artefactos vencen a los 90 días: se vuelve a publicar la evidencia que ya está en la página
+            curl -fsS "https://reyalejandro.github.io/k8s-gitops-plataforma/evidencia.json" -o site/evidencia.json
+          fi
+          # La página es pública: ni fechas ni horas de la corrida
+          if grep -Eq '20[0-9]{2}-[0-9]{2}-[0-9]{2}|[0-9]{2}:[0-9]{2}:[0-9]{2}' site/evidencia.json; then
+            echo "evidencia.json tiene fechas u horas" >&2; exit 1
+          fi
+          jq -r '"Evidencia de la corrida \(.run) (commit \(.commit[0:7]))"' site/evidencia.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site

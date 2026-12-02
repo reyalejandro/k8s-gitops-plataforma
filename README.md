@@ -10,9 +10,10 @@
 > secret, and lets Flux install **kube-prometheus-stack 94.4.0** and the API. It ends with a **chaos test**: the API
 > is told to fail 50 % of requests and the job only passes if Prometheus fires the `ApiErroresAltos` alert, which
 > links to a runbook, and the alert resolves after the API is repaired. Project page (English), with the real output of
-> the latest green run: https://reyalejandro.github.io/k8s-gitops-plataforma/
+> the latest green deploy: https://reyalejandro.github.io/k8s-gitops-plataforma/
 > The same signed image also runs as a **live demo on Google Cloud Run**
-> (https://api-demo-216798624192.us-central1.run.app), deployed from CI with keyless Workload Identity Federation.
+> (https://api-demo-216798624192.us-central1.run.app), deployed by digest from CI, after the chaos test passes, with
+> keyless Workload Identity Federation.
 
 Proyecto de portfolio, diciembre de 2026. Autor: Alejandro Rey.
 
@@ -47,27 +48,29 @@ flowchart LR
   P --> X[Prueba de caos<br/>50 % de errores]
   X --> AL{{ApiErroresAltos<br/>firing}}
   AL --> RB[runbook]
-  B -->|sólo main| D[demo-cloud-run<br/>Artifact Registry · Cloud Run]
+  X -->|sólo main de este repo| D[demo-cloud-run<br/>cosign verify · Artifact Registry · Cloud Run por digest]
 ```
 
 ### Paso a paso (lo que hace `.github/workflows/plataforma.yml`)
 
-1. **calidad**: 7 pruebas de la API con `unittest` (salud, preparación, métricas, rutas desconocidas que no crean
-   series nuevas, token del modo caos, tasas inválidas), `helm lint` del chart, validación de los manifiestos
-   renderizados con **kubeconform** (`-strict`, Kubernetes 1.33.0; el `ServiceMonitor` y la `PrometheusRule` se
-   saltean porque son CRDs sin esquema en kubeconform) y **pruebas unitarias de las tres alertas con `promtool`**
+1. **calidad**: 9 pruebas de la API con `unittest` (salud, preparación, métricas, rutas desconocidas que no crean
+   series nuevas, token del modo caos, sin token configurado, tasas inválidas y `/metrics` sin datos del proceso ni
+   horas), `helm lint` del chart, validación con **kubeconform** (`-strict`, Kubernetes 1.33.0) del chart renderizado
+   y de los manifiestos de `infra/`, `apps/` y `clusters/`, con los CRDs (`ServiceMonitor`, `PrometheusRule`, Flux)
+   contra el catálogo de esquemas de datree fijado por commit, y **pruebas unitarias de las tres alertas con `promtool`**
    (`pruebas/alertas.yaml`): se le dan métricas inventadas a las reglas renderizadas del chart y se comprueba qué
    alertas se disparan con 50 % de errores, que ninguna se dispara con 1 % y que `ApiSinRespuesta` marca sólo el pod
-   caído. kubeconform y promtool se bajan del release oficial y se verifican contra su checksum.
-2. **imagen**: construye la imagen una sola vez, etiquetada con el SHA del commit, y la publica en GHCR. Después
-   **Trivy** la escanea y corta el pipeline si hay vulnerabilidades HIGH o CRITICAL con arreglo disponible: la imagen
+   caído. kubeconform y promtool se bajan del release oficial y se verifican contra un sha256 fijado en el workflow.
+   Las dependencias de Python se instalan con `--require-hashes`.
+2. **imagen**: construye la imagen una sola vez, etiquetada con el SHA del commit, y la publica en GHCR. Corre las
+   mismas pruebas de la API dentro de esa imagen (con su Python, no el del runner). Después **Trivy** la escanea y corta el pipeline si hay vulnerabilidades HIGH o CRITICAL con arreglo disponible: la imagen
    ya quedó en GHCR, pero sin firma, y el despliegue sólo acepta imágenes firmadas. Se genera un **SBOM** SPDX
    (queda como artefacto de la corrida) y se **firma** con cosign *keyless* (certificado de corta duración emitido
    para la identidad OIDC del workflow; no hay claves que guardar).
 3. **despliegue**:
    - `cosign verify` con la identidad exacta del workflow y el emisor de GitHub: si la firma no coincide, no se despliega.
    - **kind** con un registry local (`kind-registry:5000`), Helm, la CLI de Flux, **age** y **SOPS** (bajado del
-     release oficial y verificado contra su `checksums.txt`).
+     release oficial y verificado contra un sha256 fijado en el workflow).
    - La imagen verificada (por digest) se copia al registry del clúster.
    - `make desplegar` (el mismo que en local, sin rehacer la imagen): `flux install`, y
      `scripts/cifrar-secreto.sh` genera un token al azar, lo cifra con SOPS + age en
@@ -83,9 +86,11 @@ flowchart LR
    con el token del secreto), genera tráfico y espera hasta 6 minutos a que la alerta llegue a `firing`. Después
    repara la API y espera hasta 5 minutos a que la alerta se resuelva.
 5. **Evidencia**: la salida del estado de Flux y el HPA y la de la prueba de caos se guardan como artefacto
-   `evidencia` de la corrida. Cuando la corrida termina en verde en `main`, `pages.yml` la publica en la
-   [página del proyecto](https://reyalejandro.github.io/k8s-gitops-plataforma/) como `evidencia.json`: lo que se ve
-   ahí es el log real de la última corrida verde, no una copia pegada a mano.
+   `evidencia` de la corrida (sólo existe si el despliegue y la prueba de caos pasaron). Cuando la corrida termina en
+   `main`, `pages.yml` la publica en la [página del proyecto](https://reyalejandro.github.io/k8s-gitops-plataforma/)
+   como `evidencia.json`, sin fechas ni horas (un paso del workflow lo comprueba): lo que se ve ahí es el log real del
+   último despliegue verde, no una copia pegada a mano. Si el artefacto ya venció (90 días), se vuelve a publicar la
+   evidencia que estaba.
 
 ### Qué hay en el repo
 
@@ -106,8 +111,9 @@ flowchart LR
 ## Inicio rápido
 
 **Opción 1, sin instalar nada:** hacé un fork y corré el workflow «Plataforma» desde la pestaña *Actions* de tu
-fork (*Run workflow*). Es exactamente lo que se prueba en cada push. (Un pull request desde un fork hacia este repo
-corre sólo el job `calidad`: GitHub no le da permiso para publicar ni firmar imágenes.)
+fork (*Run workflow*). Es exactamente lo que se prueba en cada push, salvo la demo en Cloud Run, que en un fork se
+saltea porque necesita el proyecto de Google Cloud de este repo. (Un pull request desde un fork hacia este repo corre
+sólo el job `calidad`: GitHub no le da permiso para publicar ni firmar imágenes.)
 
 **Opción 2, en tu máquina** (necesita Docker, kind, kubectl, helm, flux, sops, age, curl y jq):
 
@@ -137,17 +143,22 @@ cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && 
 La misma imagen escaneada y firmada corre en Google Cloud Run:
 **https://api-demo-216798624192.us-central1.run.app** (la página del proyecto tiene botones `GET /` y `GET /metrics`).
 
-- El job `demo-cloud-run` corre sólo en `main`, después de `imagen`: copia la imagen de GHCR a Artifact Registry
-  (`us-central1`, repositorio `portfolio`) y la despliega como el servicio `api-demo`. La URL la asigna Cloud Run al
-  crear el servicio.
+- El job `demo-cloud-run` corre sólo en `main` de este repo, después de `despliegue` (firma verificada y prueba de
+  caos en verde): vuelve a verificar la firma con cosign, copia la imagen de GHCR a Artifact Registry (`us-central1`,
+  repositorio `portfolio`) sin cambiarla (`docker buildx imagetools create` conserva el digest) y la despliega por
+  digest como el servicio `api-demo`. La URL la asigna Cloud Run al crear el servicio. Después comprueba que `/`
+  responde la versión de este commit con el header CORS de la página y que `POST /admin/caos` responde 401.
 - **Sin claves**: entra con Workload Identity Federation (pool `github`), que sólo acepta tokens de
   `reyalejandro/k8s-gitops-plataforma` en `refs/heads/main`, como la cuenta `github-deploy` (`run.admin` y
   `artifactregistry.writer`). La API corre con la cuenta `api-runtime`, sin permisos.
-- **Costo acotado**: máximo 1 instancia, escala a cero sin tráfico (la primera llamada tarda unos segundos), región
-  `us-central1` por precio de nivel 1 y un presupuesto de USD 1 con avisos al 50, 90 y 100 %.
+- **Costo**: 1 instancia acota la CPU; los pedidos y los logs no; el presupuesto sólo avisa. Escala a cero sin
+  tráfico (la primera llamada tarda unos segundos), región `us-central1` por precio de nivel 1 y un presupuesto de
+  USD 1 con avisos al 50, 90 y 100 %, que no corta el gasto. En el peor caso, alguien que le pegue todo el mes la
+  mantiene ocupada: unos USD 55-65 por mes de CPU, más pedidos, salida de datos y logs, sin techo.
 - **Pública sólo para leer**: lo único que hace algo sin token es GET. `POST /admin/caos` responde 401 porque en
   Cloud Run no hay token. La API permite `fetch` desde `https://reyalejandro.github.io` (CORS).
-- El chequeo del CI llama a `/` y no a `/healthz`: Cloud Run reserva las rutas que terminan en «z» y responde 404.
+- El chequeo del CI llama a `/` y no a `/healthz`: Cloud Run reserva algunas rutas puntuales, como `/healthz`, y
+  responde su propio 404.
 
 La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez fuera del repo; está descrita en el
 [paso a paso](docs/paso-a-paso.md#12-la-demo-en-vivo-en-cloud-run).
@@ -202,7 +213,7 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 | GHCR | Registry de contenedores de GitHub | Guarda la imagen firmada, etiquetada con el SHA del commit | Distribuir imágenes junto al código |
 | Trivy | Escáner de vulnerabilidades | Escanea la imagen ya publicada en GHCR y corta el pipeline con HIGH/CRITICAL que tengan arreglo, antes de firmarla | Que una imagen con fallas conocidas no se firme ni se despliegue |
 | Syft (anchore/sbom-action) | Generador de SBOM | Produce el inventario SPDX de paquetes de la imagen | Saber qué hay adentro cuando aparece una CVE nueva |
-| cosign (Sigstore) | Firma y verificación de artefactos | Firma keyless en `imagen` y `cosign verify` con identidad exacta en `despliegue` | Garantizar que lo que se despliega es lo que construyó este pipeline |
+| cosign (Sigstore) | Firma y verificación de artefactos | Firma keyless en `imagen` y `cosign verify` con identidad exacta en `despliegue` y en `demo-cloud-run` | Garantizar que lo que se despliega es lo que construyó este pipeline |
 | SOPS | Cifrado de archivos de configuración | Cifra sólo `data` del Secret de Kubernetes; Flux lo descifra en el clúster | Guardar secretos en Git sin exponerlos |
 | age | Herramienta de cifrado moderna y simple | Genera el par de claves efímero que usa SOPS | Claves pequeñas y fáciles de manejar |
 | kube-prometheus-stack | Chart con Prometheus Operator, Prometheus, Alertmanager y Grafana | Monitoreo completo, versión fija 94.4.0 | Métricas, alertas y dashboards estándar en Kubernetes |
@@ -211,7 +222,7 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 | Alertmanager | Enrutador de alertas | Recibe las alertas de Prometheus (sin destino configurado en este repo) | Avisar a la persona de guardia |
 | Grafana | Visualización | Dashboard como código: tráfico por código, errores 1m/1h, latencia p95, disponibilidad vs SLO | Ver el estado del servicio de un vistazo |
 | Python + prometheus-client | Lenguaje y biblioteca de métricas | API con `/healthz`, `/readyz`, `/metrics` y modo caos | App de ejemplo instrumentada |
-| unittest | Framework de pruebas de la biblioteca estándar | 7 pruebas HTTP contra el servidor real | Probar la API sin dependencias extra |
+| unittest | Framework de pruebas de la biblioteca estándar | 9 pruebas HTTP contra el servidor real, en el runner y dentro de la imagen | Probar la API sin dependencias extra |
 | GitHub Actions | CI/CD de GitHub | `calidad` → `imagen` → `despliegue`, `demo-cloud-run` (sólo en `main`) y la publicación de la página | Automatizar todo en cada push |
 | Cloud Run | Servicio de Google Cloud que corre contenedores sin administrar servidores | Sirve la demo en vivo `api-demo` (`gcloud run deploy`), con máximo 1 instancia y escala a cero | Exponer la API real a quien visite la página, pagando sólo cuando se usa |
 | Artifact Registry | Registry de imágenes de Google Cloud | Repositorio `portfolio` en `us-central1` donde el CI copia la imagen firmada | Que Cloud Run descargue la imagen desde Google |
@@ -238,7 +249,7 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 | Runbooks | Cada alerta lleva `runbook_url` a `docs/runbooks/` |
 | Postmortem sin culpables | Los runbooks cierran pidiendo causa raíz, una prueba que la cubra y un postmortem sin culpables |
 | Artefacto inmutable («build once, deploy many») | La imagen se construye una vez, se etiqueta con el commit y se despliega por digest |
-| Pruebas automatizadas como compuerta | Las 7 pruebas de la API, `helm lint`, kubeconform y las pruebas de alertas con promtool corren en `calidad` y, si fallan, no se construye la imagen (no es TDD: las pruebas no se escribieron antes del código) |
+| Pruebas automatizadas como compuerta | Las 9 pruebas de la API, `helm lint`, kubeconform y las pruebas de alertas con promtool corren en `calidad` y, si fallan, no se construye la imagen (no es TDD: las pruebas no se escribieron antes del código) |
 | 12-factor | Configuración por variables de entorno (`API_TOKEN`, `APP_VERSION`, `PORT`), logs a stdout, apagado ordenado con SIGTERM |
 
 ## Qué salió mal y cómo lo resolví
@@ -259,7 +270,7 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
    HPA lleva el Deployment a `minReplicas` sin métricas. Ahora el CI comprueba las 2 réplicas y el script dice
    exactamente lo que mide.
 7. **La primera demo en Cloud Run falló al comprobarse.** El despliegue terminó bien, pero el `curl` a `/healthz` dio
-   404 de Google: Cloud Run reserva las rutas que terminan en «z». Ahora el CI comprueba `/`.
+   404 de Google: Cloud Run reserva algunas rutas puntuales, como `/healthz`. Ahora el CI comprueba `/`.
 
 ## Qué mejoraría
 

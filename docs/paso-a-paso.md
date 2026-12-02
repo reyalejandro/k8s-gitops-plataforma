@@ -42,9 +42,12 @@ Va primero porque todo lo demás existe para desplegarla y vigilarla. Es Python 
 cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m unittest -v
 ```
 
-Salida esperada: las 7 pruebas en `ok` y al final `Ran 7 tests` y `OK`. Más tarde (`1db381d`) se agregaron dos
+Salida esperada: las 9 pruebas en `ok` y al final `Ran 9 tests` y `OK`. Más tarde (`1db381d`) se agregaron dos
 arreglos con su prueba: las rutas desconocidas comparten la etiqueta `otra` en las métricas (si no, cada path
-inventado crearía una serie nueva) y el token se compara en tiempo constante.
+inventado crearía una serie nueva) y el token se compara en tiempo constante. Después (`b4c03f8`) llegaron dos
+pruebas más: sin `API_TOKEN` configurado, `Bearer ` vacío no pasa, y `/metrics` (público en la demo) muestra sólo
+las métricas de la app, sin datos del proceso ni series `*_created`, que traen una hora. `requirements.txt` lleva
+los hashes del paquete y se instala con `--require-hashes`.
 
 ## 2. La imagen (`app/Dockerfile`)
 
@@ -154,25 +157,29 @@ Corre en cada push a `main` que no sea sólo documentación, en los pull request
 secretos: usa el token del propio workflow. Jobs:
 
 1. `calidad`: los pasos 1, 3 y 4 (pruebas de la API, `helm lint`, kubeconform y promtool, estos dos bajados del
-   release oficial y verificados contra su checksum).
-2. `imagen`: construye una sola vez con la etiqueta del commit, publica en GHCR, Trivy la escanea y corta con
+   release oficial y verificados contra un sha256 fijado en el workflow). kubeconform valida el chart renderizado y
+   los manifiestos de `infra/`, `apps/` y `clusters/`, con los CRDs contra el catálogo de esquemas de datree.
+2. `imagen`: construye una sola vez con la etiqueta del commit, publica en GHCR, corre las pruebas de la API dentro
+   de la imagen, Trivy la escanea y corta con
    HIGH/CRITICAL que tengan arreglo, genera el SBOM y la firma con cosign sin claves. Un pull request desde un fork
    corre sólo `calidad`.
 3. `despliegue`: `cosign verify` con la identidad exacta del workflow, kind con registry (`helm/kind-action`), Helm,
-   Flux, age y SOPS con checksum, copia la imagen verificada al registry del clúster y corre el mismo
+   Flux, age y SOPS con su sha256, copia la imagen verificada al registry del clúster y corre el mismo
    `make desplegar` que en local (sin rehacer la imagen). Comprueba que el HPA lleva la API a 2 réplicas (`c62fc3e`),
    corre la prueba de caos y guarda la salida como artefacto `evidencia`.
-4. `demo-cloud-run` (más tarde, `15b2af8`): ver el paso 12.
+4. `demo-cloud-run` (más tarde, `15b2af8`): ver el paso 12. Sólo corre en `main` de este repo.
 
 Cómo se prueba: la pestaña *Actions* tiene que mostrar los cuatro jobs en verde. En un fork, *Run workflow* desde
-*Actions*; el job `demo-cloud-run` va a fallar ahí porque necesita el proyecto de Google Cloud del paso 12.
+*Actions*: `demo-cloud-run` aparece salteado, porque necesita el proyecto de Google Cloud del paso 12.
 
 ## 11. La página (`site/index.html` y `.github/workflows/pages.yml`)
 
 Llegó en `5674f38` y la evidencia real en `805f8f2`. Una sola vez: *Settings* → *Pages* → *Source*: *GitHub
-Actions*. `pages.yml` corre cuando cambia `site/` y cada vez que «Plataforma» termina en verde en `main`: baja el
-artefacto `evidencia` de esa corrida, arma `site/evidencia.json` y publica. La página lo lee con `fetch` y muestra el
-log, sin fechas ni horas: la prueba de caos se ve con el tiempo transcurrido (`+10 s`).
+Actions*. `pages.yml` corre cuando cambia `site/` y cada vez que «Plataforma» termina en `main`: baja el artefacto
+`evidencia` de la corrida más nueva que lo tenga (sólo existe si `despliegue` pasó, aunque falle la demo en Cloud
+Run), arma `site/evidencia.json` y publica. Si el artefacto ya venció (90 días), vuelve a publicar la evidencia que
+estaba en la página. La evidencia no lleva fechas ni horas: la prueba de caos imprime el tiempo transcurrido
+(`+10 s`) y un paso de `pages.yml` falla si encuentra una fecha o una hora en `evidencia.json`.
 
 Cómo se prueba: la página responde 200 y muestra el número de corrida y el log.
 
@@ -193,13 +200,21 @@ Configuración en Google Cloud, hecha una vez fuera del repo (el repo no la auto
 - Cuenta de servicio `api-runtime`, con la que corre la API: sin permisos.
 - Presupuesto de USD 1 con avisos al 50, 90 y 100 %. Un presupuesto avisa; no corta el gasto.
 
-El job `demo-cloud-run` corre sólo en `main`, después de `imagen` y en paralelo con `despliegue`:
+Costo: 1 instancia acota la CPU; los pedidos y los logs no; el presupuesto sólo avisa. En el peor caso, alguien que
+le pegue todo el mes mantiene la instancia ocupada: unos USD 55-65 por mes de CPU, más pedidos, salida de datos y
+logs, sin techo.
 
-1. `google-github-actions/auth` cambia el token OIDC del workflow por credenciales de `github-deploy`.
-2. Copia la imagen de GHCR a Artifact Registry por digest.
-3. `gcloud run deploy api-demo` con `api-runtime`, mínimo 0 instancias (escala a cero), máximo 1, concurrencia 20,
-   `APP_VERSION` con el commit corto y acceso público.
-4. Comprueba la URL con `curl` en `/` y deja la URL en el resumen de la corrida.
+El job `demo-cloud-run` corre sólo en `main` de este repo, después de `despliegue` (firma verificada y prueba de caos
+en verde):
+
+1. `cosign verify` de la imagen de GHCR con la identidad exacta del workflow.
+2. `google-github-actions/auth` cambia el token OIDC del workflow por credenciales de `github-deploy`, y
+   `setup-gcloud` instala gcloud con versión fija.
+3. Copia la imagen a Artifact Registry sin cambiarla: `docker buildx imagetools create` conserva el digest.
+4. `gcloud run deploy api-demo` por digest, con `api-runtime`, mínimo 0 instancias (escala a cero), máximo 1,
+   concurrencia 20, `APP_VERSION` con el commit corto y acceso público.
+5. Comprueba que `/` responde la versión de este commit con el header CORS de la página y que `POST /admin/caos`
+   responde 401, y deja la URL en el resumen de la corrida.
 
 Es pública, pero lo único que hace algo sin token es GET: `POST /admin/caos` responde 401 porque en Cloud Run no hay
 `API_TOKEN`. Para que la página (otro origen) pueda llamarla con `fetch`, la API responde con
@@ -230,4 +245,4 @@ La primera llamada puede tardar unos segundos: si no hubo tráfico, el servicio 
    Prometheus ya raspó. El HPA lleva el Deployment a 2 réplicas aun sin métricas, y ahora el CI lo comprueba
    (`c62fc3e`).
 7. **La primera demo en Cloud Run falló al comprobarse.** El despliegue terminó bien, pero `curl` a `/healthz` dio 404
-   de Google: Cloud Run reserva las rutas que terminan en «z». El chequeo pasó a `/` (`1bac41a`).
+   de Google: Cloud Run reserva algunas rutas puntuales, como `/healthz`. El chequeo pasó a `/` (`1bac41a`).
