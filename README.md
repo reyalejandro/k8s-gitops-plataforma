@@ -9,7 +9,8 @@
 > installs **Flux**, ships the configuration and the Helm chart as **OCI artifacts**, decrypts a **SOPS + age**
 > secret, and lets Flux install **kube-prometheus-stack 94.4.0** and the API. It ends with a **chaos test**: the API
 > is told to fail 50 % of requests and the job only passes if Prometheus fires the `ApiErroresAltos` alert, which
-> links to a runbook. Project page (English): https://reyalejandro.github.io/k8s-gitops-plataforma/
+> links to a runbook, and the alert resolves after the API is repaired. Project page (English), with the real output of
+> the latest green run: https://reyalejandro.github.io/k8s-gitops-plataforma/
 
 Proyecto de portfolio, diciembre de 2026. Autor: Alejandro Rey.
 
@@ -45,10 +46,13 @@ flowchart LR
 
 ### Paso a paso (lo que hace `.github/workflows/plataforma.yml`)
 
-1. **calidad**: 6 pruebas de la API con `unittest` (salud, preparación, métricas, token del modo caos, tasas
-   inválidas), `helm lint` del chart y validación de los manifiestos renderizados con **kubeconform** (`-strict`,
-   Kubernetes 1.33.0). En la corrida verde: `7 resources found - Valid: 5, Invalid: 0, Errors: 0, Skipped: 2`
-   (los dos salteados son el `ServiceMonitor` y la `PrometheusRule`, CRDs sin esquema en kubeconform).
+1. **calidad**: 7 pruebas de la API con `unittest` (salud, preparación, métricas, rutas desconocidas que no crean
+   series nuevas, token del modo caos, tasas inválidas), `helm lint` del chart, validación de los manifiestos
+   renderizados con **kubeconform** (`-strict`, Kubernetes 1.33.0; el `ServiceMonitor` y la `PrometheusRule` se
+   saltean porque son CRDs sin esquema en kubeconform) y **pruebas unitarias de las tres alertas con `promtool`**
+   (`pruebas/alertas.yaml`): se le dan métricas inventadas a las reglas renderizadas del chart y se comprueba qué
+   alertas se disparan con 50 % de errores, que ninguna se dispara con 1 % y que `ApiSinRespuesta` marca sólo el pod
+   caído. kubeconform y promtool se bajan del release oficial y se verifican contra su checksum.
 2. **imagen**: construye la imagen una sola vez, etiquetada con el SHA del commit, y la publica en GHCR. Después
    **Trivy** la escanea y corta el pipeline si hay vulnerabilidades HIGH o CRITICAL con arreglo disponible: la imagen
    ya quedó en GHCR, pero sin firma, y el despliegue sólo acepta imágenes firmadas. Se genera un **SBOM** SPDX
@@ -59,7 +63,8 @@ flowchart LR
    - **kind** con un registry local (`kind-registry:5000`), Helm, la CLI de Flux, **age** y **SOPS** (bajado del
      release oficial y verificado contra su `checksums.txt`).
    - La imagen verificada (por digest) se copia al registry del clúster.
-   - `flux install`, y `scripts/cifrar-secreto.sh` genera un token al azar, lo cifra con SOPS + age en
+   - `make desplegar` (el mismo que en local, sin rehacer la imagen): `flux install`, y
+     `scripts/cifrar-secreto.sh` genera un token al azar, lo cifra con SOPS + age en
      `apps/dev/secreto.sops.yaml` y carga la clave privada en el secreto `sops-age` del clúster. La clave vive sólo
      durante la corrida.
    - El chart se publica como artefacto OCI de Helm y **toda la configuración del repo** como artefacto OCI de Flux
@@ -67,27 +72,14 @@ flowchart LR
    - `clusters/kind/plataforma.yaml` crea el `OCIRepository` y dos `Kustomization`: `infra` (monitoreo) y `apps`
      (que depende de `infra`, descifra con SOPS y sustituye `${IMAGE_TAG}`). El job espera a que las dos estén
      `Ready` y a que el rollout de la API termine.
-4. **Prueba de caos** (`scripts/prueba-caos.sh`): comprueba que Prometheus descubrió la API, activa el modo caos
-   (`POST /admin/caos?tasa=0.5` con el token del secreto), genera tráfico y espera hasta 6 minutos a que la alerta
-   `ApiErroresAltos` llegue a `firing`. Después repara la API.
-
-Resultado real de la corrida verde
-[46752371364](https://github.com/reyalejandro/k8s-gitops-plataforma/actions/runs/46752371364) (1 de diciembre de 2026),
-extracto del log:
-
-```text
-horizontalpodautoscaler.autoscaling/api   Deployment/api   cpu: <unknown>/70%   2   5   1   14s
-deployment.apps/api   2/2     2            2           14s
-helmrelease/api                    1.0.0+f545530d82f4  True  Helm install succeeded for release dev/api.v1 ...
-helmrelease/kube-prometheus-stack  94.4.0              True  Helm install succeeded for release monitoreo/kube-prometheus ...
-1) Prometheus descubrió la API:  Prometheus ya raspa 1 pod(s) de la API
-2) Activo el modo caos (50 % de errores): {"tasa_error": 0.5}
-3) 21:50:32 inactiva … 21:51:32 pending … 21:52:32 firing
-   {"estado": "firing", "valor": "4.9038461538461536e-01", "runbook": ".../docs/runbooks/api-errores-altos.md"}
-Prueba de caos OK: la falla se detectó y la alerta llevó al runbook.
-```
-
-Tiempos de esa corrida: calidad 15 s, imagen 1 min 2 s, despliegue 5 min 54 s.
+4. **Prueba de caos** (`scripts/prueba-caos.sh`): comprueba que Prometheus descubrió la API y que `ApiErroresAltos`
+   está inactiva (control: una alerta que siempre suena no sirve), activa el modo caos (`POST /admin/caos?tasa=0.5`
+   con el token del secreto), genera tráfico y espera hasta 6 minutos a que la alerta llegue a `firing`. Después
+   repara la API y espera hasta 5 minutos a que la alerta se resuelva.
+5. **Evidencia**: la salida del estado de Flux y el HPA y la de la prueba de caos se guardan como artefacto
+   `evidencia` de la corrida. Cuando la corrida termina en verde en `main`, `pages.yml` la publica en la
+   [página del proyecto](https://reyalejandro.github.io/k8s-gitops-plataforma/) como `evidencia.json`: lo que se ve
+   ahí es el log real de la última corrida verde, no una copia pegada a mano.
 
 ### Qué hay en el repo
 
@@ -99,12 +91,16 @@ Tiempos de esa corrida: calidad 15 s, imagen 1 min 2 s, despliegue 5 min 54 s.
 | `apps/dev/` | Namespace con Pod Security `restricted`, `OCIRepository` del chart, `HelmRelease` de la API y el secreto cifrado (se genera, no se commitea) |
 | `clusters/kind/` | Punto de entrada de Flux: de dónde lee y en qué orden aplica |
 | `scripts/` | `kind-local.sh` (clúster local), `cifrar-secreto.sh` (SOPS + age), `prueba-caos.sh` |
+| `pruebas/` | `alertas.yaml`: pruebas unitarias de las alertas con `promtool` |
+| `site/` | Página del proyecto en GitHub Pages (en inglés); `pages.yml` le agrega la evidencia del CI |
+| `Makefile` | `make todo` en local; el CI usa su `make desplegar` |
 | `docs/runbooks/` | Un runbook por alerta: qué significa, cómo confirmar, cómo mitigar |
 
 ## Inicio rápido
 
-**Opción 1, sin instalar nada:** hacé un fork y corré el workflow «Plataforma» desde la pestaña *Actions*
-(*Run workflow*). Es exactamente lo que se prueba en cada push.
+**Opción 1, sin instalar nada:** hacé un fork y corré el workflow «Plataforma» desde la pestaña *Actions* de tu
+fork (*Run workflow*). Es exactamente lo que se prueba en cada push. (Un pull request desde un fork hacia este repo
+corre sólo el job `calidad`: GitHub no le da permiso para publicar ni firmar imágenes.)
 
 **Opción 2, en tu máquina** (necesita Docker, kind, kubectl, helm, flux, sops, age, curl y jq):
 
@@ -113,13 +109,21 @@ git clone https://github.com/reyalejandro/k8s-gitops-plataforma && cd k8s-gitops
 make todo        # clúster kind + registry, imagen, Flux, monitoreo, API y prueba de caos
 ```
 
+`make todo` se puede repetir: no recrea el clúster si ya existe, reusa el token y la etiqueta de la imagen es una
+huella de `app/` (si editás la app, `make desplegar` construye y despliega la imagen nueva).
+
 Después: `make grafana` (Grafana en http://localhost:3000, dashboard «API · tráfico, errores y SLO»; la contraseña
 de `admin` está en el secreto `grafana` del namespace `monitoreo`) y `make destruir` para borrar todo.
 
-Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirements.txt && python -m unittest -v`.
+Sólo las pruebas de la API, con Python 3 (en un entorno virtual, sin tocar el Python del sistema):
 
-> Aclaración honesta: el CI usa `helm/kind-action` para crear el clúster y corre los mismos pasos que el `Makefile`,
-> pero el `Makefile` y `scripts/kind-local.sh` (receta oficial de kind para un registry local) no se ejecutan en el CI.
+```bash
+cd app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m unittest -v
+```
+
+> Aclaración honesta: el CI corre `make desplegar`, pero crea el clúster con `helm/kind-action` y copia la imagen ya
+> firmada en lugar de construirla: `make cluster` (`scripts/kind-local.sh`, receta oficial de kind para un registry
+> local) y `make imagen` no se ejecutan en el CI.
 
 ## Decisiones
 
@@ -144,9 +148,9 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 - **HPA sin metrics-server.** kind no trae metrics-server, así que el HPA no puede leer el CPU y **no escala por
   carga**. Pero sí aplica el mínimo: si el Deployment tiene menos réplicas que `minReplicas` (2), el controlador lo
   sube sin consultar métricas. El CI lo comprueba después del rollout (`kubectl wait` hasta 2 réplicas listas y
-  `kubectl get hpa/api deploy/api`). En la corrida 46752371364 se ve `cpu: <unknown>/70%` en el HPA (no hay métricas)
-  y `deployment.apps/api 2/2` (la columna REPLICAS del HPA todavía mostraba 1 porque su estado se actualiza en la
-  siguiente sincronización). Con 2 pods, el `PodDisruptionBudget` con `minAvailable: 1` deja drenar un nodo
+  `kubectl get hpa/api deploy/api`). En la evidencia de cada corrida (en la página) se ve `cpu: <unknown>/70%` en el
+  HPA (no hay métricas) y `deployment.apps/api 2/2` (la columna REPLICAS del HPA puede mostrar todavía 1 porque su
+  estado se actualiza en la siguiente sincronización). Con 2 pods, el `PodDisruptionBudget` con `minAvailable: 1` deja drenar un nodo
   de a uno. Ver «Qué mejoraría».
 - **Imagen endurecida**: multietapa, sin pip/setuptools en la final, usuario 10001, raíz de sólo lectura,
   `capabilities: drop ALL`, `seccomp RuntimeDefault`, sin token de service account, y namespace con Pod Security
@@ -163,7 +167,7 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 | helm/kind-action | Acción de GitHub para kind | Crea el clúster `plataforma` con un registry local enganchado | Levantar kind en Actions en un paso |
 | Registry de contenedores (registry:2) | Servidor de imágenes OCI | `kind-registry:5000` guarda la imagen, el chart y la configuración | Que el clúster descargue artefactos sin salir a internet |
 | Flux | Herramienta GitOps de la CNCF | Lee la configuración del `OCIRepository` y aplica `infra` y `apps` con Kustomize y Helm | Que el clúster converja solo al estado declarado |
-| kubectl | CLI oficial de Kubernetes | Crea el namespace y el ConfigMap de la versión, aplica el punto de entrada de Flux, espera (`wait`, `rollout status`), hace `port-forward` en la prueba de caos y vuelca el diagnóstico | Operar y consultar cualquier clúster desde la terminal o un script |
+| kubectl | CLI oficial de Kubernetes | Crea el ConfigMap de la versión, aplica el punto de entrada de Flux, espera (`wait`, `rollout status`), hace `port-forward` en la prueba de caos y vuelca el diagnóstico | Operar y consultar cualquier clúster desde la terminal o un script |
 | Kustomize | Composición de manifiestos YAML | Arma `infra/` y `apps/dev/`; Flux sustituye `${IMAGE_TAG}` | Reusar manifiestos sin plantillas |
 | Helm | Gestor de paquetes de Kubernetes | Chart `charts/api` y chart de kube-prometheus-stack; `helm lint`, `helm package`, `helm push` OCI | Empaquetar y versionar aplicaciones de Kubernetes |
 | kubeconform | Validador de manifiestos contra esquemas | Valida en modo estricto lo que renderiza el chart | Detectar YAML inválido antes de llegar al clúster |
@@ -176,13 +180,14 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 | age | Herramienta de cifrado moderna y simple | Genera el par de claves efímero que usa SOPS | Claves pequeñas y fáciles de manejar |
 | kube-prometheus-stack | Chart con Prometheus Operator, Prometheus, Alertmanager y Grafana | Monitoreo completo, versión fija 94.4.0 | Métricas, alertas y dashboards estándar en Kubernetes |
 | Prometheus | Base de series de tiempo y motor de alertas | Raspa `/metrics` cada 15 s, evalúa reglas y dispara `ApiErroresAltos` | Detectar fallas por métricas |
+| promtool | CLI de Prometheus | `promtool test rules` prueba las tres alertas con métricas inventadas | Probar alertas como se prueba código |
 | Alertmanager | Enrutador de alertas | Recibe las alertas de Prometheus (sin destino configurado en este repo) | Avisar a la persona de guardia |
 | Grafana | Visualización | Dashboard como código: tráfico por código, errores 1m/1h, latencia p95, disponibilidad vs SLO | Ver el estado del servicio de un vistazo |
 | Python + prometheus-client | Lenguaje y biblioteca de métricas | API con `/healthz`, `/readyz`, `/metrics` y modo caos | App de ejemplo instrumentada |
-| unittest | Framework de pruebas de la biblioteca estándar | 6 pruebas HTTP contra el servidor real | Probar la API sin dependencias extra |
+| unittest | Framework de pruebas de la biblioteca estándar | 7 pruebas HTTP contra el servidor real | Probar la API sin dependencias extra |
 | GitHub Actions | CI/CD de GitHub | Tres jobs encadenados (`calidad` → `imagen` → `despliegue`) y la publicación de la página | Automatizar todo en cada push |
-| GitHub Pages | Hosting estático de GitHub | Publica `site/index.html` con `pages.yml` | Documentación pública del proyecto |
-| Make | Automatizador de tareas | `make todo`, `make caos`, `make grafana`, `make destruir` | Un comando para reproducir todo en local |
+| GitHub Pages | Hosting estático de GitHub | Publica `site/` con `pages.yml`, más la evidencia de la última corrida verde | Documentación pública del proyecto |
+| Make | Automatizador de tareas | `make todo`, `make caos`, `make grafana`, `make destruir`; el CI corre `make desplegar` | Un comando para reproducir todo en local |
 | jq / curl | Utilidades de JSON y HTTP | La prueba de caos consulta la API de Prometheus y la de la app | Scripts de verificación simples |
 | Mermaid | Diagramas como texto | Diagrama de arquitectura de este README | Documentación que vive con el código |
 
@@ -194,15 +199,15 @@ Sólo las pruebas de la API, con Python 3: `cd app && pip install -r requirement
 | Infraestructura como código | Clúster, monitoreo, alertas, dashboard y app son archivos versionados |
 | CI/CD | Cada push prueba, construye, escanea, firma, despliega y verifica |
 | DevSecOps / shift-left | Trivy, SBOM, firma y verificación, secreto cifrado y Pod Security `restricted` dentro del pipeline, no después |
-| Seguridad de la cadena de suministro (SLSA, Sigstore) | Imagen inmutable por digest, `provenance: true`, firma keyless y verificación de identidad antes del deploy |
+| Seguridad de la cadena de suministro (SLSA, Sigstore) | Imagen inmutable por digest, imágenes base fijadas por digest, acciones fijadas por SHA, herramientas con versión fija y checksum, `provenance: true`, firma keyless y verificación de identidad antes del deploy |
 | Mínimo privilegio | `permissions` por job en el workflow, contenedor sin root ni capacidades, sin token de service account |
 | SRE / SLO y presupuesto de errores | SLO de 99,9 %, reglas de grabación y alerta de quema rápida en dos ventanas |
 | Observabilidad como código | ServiceMonitor, PrometheusRule y dashboard dentro del chart y del repo |
-| Ingeniería del caos | El pipeline inyecta 50 % de errores y sólo pasa si la alerta se dispara |
+| Ingeniería del caos | El pipeline inyecta 50 % de errores y sólo pasa si la alerta estaba inactiva, se dispara y se resuelve al reparar |
 | Runbooks | Cada alerta lleva `runbook_url` a `docs/runbooks/` |
 | Postmortem sin culpables | Los runbooks cierran pidiendo causa raíz, una prueba que la cubra y un postmortem sin culpables |
 | Artefacto inmutable («build once, deploy many») | La imagen se construye una vez, se etiqueta con el commit y se despliega por digest |
-| Pruebas automatizadas como compuerta | Las 6 pruebas de la API, `helm lint` y kubeconform corren en `calidad` y, si fallan, no se construye la imagen (no es TDD: las pruebas no se escribieron antes del código) |
+| Pruebas automatizadas como compuerta | Las 7 pruebas de la API, `helm lint`, kubeconform y las pruebas de alertas con promtool corren en `calidad` y, si fallan, no se construye la imagen (no es TDD: las pruebas no se escribieron antes del código) |
 | 12-factor | Configuración por variables de entorno (`API_TOKEN`, `APP_VERSION`, `PORT`), logs a stdout, apagado ordenado con SIGTERM |
 
 ## Qué salió mal y cómo lo resolví

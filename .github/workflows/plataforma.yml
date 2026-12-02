@@ -1,9 +1,12 @@
-# De punta a punta en cada cambio: pruebas de la app, imagen escaneada, con SBOM y firmada, y despliegue con
-# Flux en un clúster kind con monitoreo, terminando con una prueba de caos que tiene que disparar una alerta.
+# De punta a punta en cada cambio: pruebas de la app y de las alertas, imagen escaneada, con SBOM y firmada, y
+# despliegue con Flux en un clúster kind con monitoreo, terminando con una prueba de caos que tiene que disparar una
+# alerta y después resolverla. La salida del despliegue y de la prueba de caos queda como artefacto «evidencia»,
+# que pages.yml publica en la página del proyecto.
 name: Plataforma
 
 on:
   push:
+    branches: [main]
     paths-ignore: ["**.md", "site/**", ".github/workflows/pages.yml"] # la documentación no redespliega la plataforma
   pull_request:
   workflow_dispatch:
@@ -15,10 +18,17 @@ concurrency:
   group: plataforma-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash # -eo pipefail: un comando que falla dentro de un pipe (por ejemplo con tee) corta el paso
+
 env:
   IMAGEN: ghcr.io/${{ github.repository }}/api
+  HELM_VERSION: v4.3.2
+  FLUX_VERSION: 2.10.1
   SOPS_VERSION: v3.13.3
   KUBECONFORM_VERSION: v0.6.7
+  PROMETHEUS_VERSION: v3.16.0
 
 jobs:
   calidad:
@@ -34,14 +44,32 @@ jobs:
           python3 -m pip install --quiet -r requirements.txt
           python3 -m unittest -v
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - name: Helm lint y validación de manifiestos con kubeconform
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Helm lint y validación de manifiestos con kubeconform (binario verificado con su checksum)
         run: |
           helm lint charts/api
-          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar xz kubeconform
+          base="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}"
+          curl -sSfLO "${base}/kubeconform-linux-amd64.tar.gz"
+          curl -sSfL "${base}/CHECKSUMS" | grep " kubeconform-linux-amd64.tar.gz$" | sha256sum -c -
+          tar xzf kubeconform-linux-amd64.tar.gz kubeconform
           helm template api charts/api --namespace dev | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.33.0
+      - name: Pruebas unitarias de las alertas con promtool (binario verificado con su checksum)
+        run: |
+          v="${PROMETHEUS_VERSION#v}"
+          tarball="prometheus-${v}.linux-amd64.tar.gz"
+          base="https://github.com/prometheus/prometheus/releases/download/${PROMETHEUS_VERSION}"
+          curl -sSfLO "${base}/${tarball}"
+          curl -sSfL "${base}/sha256sums.txt" | grep " ${tarball}$" | sha256sum -c -
+          tar xzf "${tarball}" --strip-components=1 "prometheus-${v}.linux-amd64/promtool"
+          # Las reglas salen del chart tal como se despliegan: la PrometheusRule renderizada, sin el envoltorio de Kubernetes
+          helm template api charts/api --namespace dev | yq 'select(.kind == "PrometheusRule") | .spec' > pruebas/reglas.yaml
+          ./promtool test rules pruebas/alertas.yaml
 
   imagen:
     needs: calidad
+    # Un PR desde un fork no tiene permiso para publicar en GHCR ni firmar: corre sólo «calidad»
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -83,7 +111,9 @@ jobs:
           artifact-name: sbom-api.spdx.json
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: "Firmar la imagen escaneada (sin claves: certificado de corta duración)"
-        run: cosign sign --yes "${IMAGEN}@${{ steps.build.outputs.digest }}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGEN}@${DIGEST}"
 
   despliegue:
     needs: imagen
@@ -107,7 +137,7 @@ jobs:
       - name: Verificar la firma antes de desplegar (identidad y emisor exactos)
         run: |
           cosign verify "${IMAGEN}@${DIGEST}" \
-            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/\.github/workflows/plataforma\.yml@" \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/plataforma\.yml@" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           echo "Firma verificada para ${IMAGEN}@${DIGEST}"
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
@@ -115,42 +145,37 @@ jobs:
           cluster_name: plataforma
           registry: true
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1 (verifica el checksum del binario)
+        with:
+          version: ${{ env.FLUX_VERSION }}
       - name: Herramientas de cifrado (age y SOPS con checksum)
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y -qq age >/dev/null
           curl -sSfLO "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
           curl -sSfL "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.checksums.txt" | grep "sops-${SOPS_VERSION}.linux.amd64$" | sha256sum -c -
           sudo install "sops-${SOPS_VERSION}.linux.amd64" /usr/local/bin/sops
-      - name: Llevar la imagen verificada al registry del clúster
+      - name: Llevar la imagen verificada al registry del clúster (en lugar de `make imagen`)
         run: |
           docker pull "${IMAGEN}@${DIGEST}"
           docker tag "${IMAGEN}@${DIGEST}" "kind-registry:5000/api:${GITHUB_SHA}"
           docker push "kind-registry:5000/api:${GITHUB_SHA}"
-      - name: Instalar Flux y el secreto cifrado
+      - name: Flux despliega el monitoreo y la API (el mismo `make desplegar` que en local)
         run: |
-          flux install --timeout=5m
-          kubectl create namespace dev --dry-run=client -o yaml | kubectl apply -f -
-          bash scripts/cifrar-secreto.sh
-          kubectl -n flux-system create configmap version-app --from-literal=IMAGE_TAG="${GITHUB_SHA}"
-      - name: Publicar el chart y la configuración como artefactos OCI
-        run: |
-          helm package charts/api -d /tmp/chart
-          helm push /tmp/chart/api-*.tgz oci://kind-registry:5000/charts --plain-http
-          flux push artifact oci://kind-registry:5000/plataforma:actual --path=. --insecure-registry \
-            --source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --revision="${GITHUB_REF_NAME}@sha1:${GITHUB_SHA}"
-      - name: Flux despliega el monitoreo y la API
-        run: |
-          kubectl apply -f clusters/kind/plataforma.yaml
-          kubectl -n flux-system wait kustomization/infra --for=condition=ready --timeout=12m
-          kubectl -n flux-system wait kustomization/apps --for=condition=ready --timeout=6m
-          kubectl -n dev rollout status deploy/api --timeout=3m
+          make -o imagen desplegar TAG="${GITHUB_SHA}" REGISTRY=kind-registry:5000
           # Sin metrics-server el HPA igual sube el Deployment a minReplicas (2): lo comprobamos
           kubectl -n dev wait deploy/api --for=jsonpath='{.status.readyReplicas}'=2 --timeout=3m
-          kubectl -n dev get hpa/api deploy/api
-          flux get all -A
+          { kubectl -n dev get hpa/api deploy/api; flux get all -A; } | tee "${RUNNER_TEMP}/evidencia.txt"
       - name: Prueba de caos
-        run: bash scripts/prueba-caos.sh
+        run: bash scripts/prueba-caos.sh | tee -a "${RUNNER_TEMP}/evidencia.txt"
+      - name: Guardar la evidencia para la página del proyecto
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidencia
+          path: ${{ runner.temp }}/evidencia.txt
+          retention-days: 90
       - name: Diagnóstico si algo falló
         if: failure()
         run: |

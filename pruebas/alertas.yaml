@@ -1,0 +1,64 @@
+# Pruebas unitarias de las tres alertas con promtool: series de métricas inventadas y qué alertas tienen que
+# dispararse (y cuáles no). reglas.yaml no se versiona: el CI la genera desde la PrometheusRule del chart
+# (helm template | yq) para probar exactamente lo que se despliega. Ver el job «calidad» de plataforma.yml.
+rule_files: [reglas.yaml]
+evaluation_interval: 15s
+
+tests:
+  - name: Con 50 % de errores se disparan la alerta rápida y la de quema del SLO
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{namespace="dev",ruta="/",codigo="200"}'
+        values: '0+15x40'
+      - series: 'http_requests_total{namespace="dev",ruta="/",codigo="500"}'
+        values: '0+15x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiErroresAltos
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Más del 5 % de los pedidos falla"
+              description: "La API devuelve 50% de errores 5xx en el último minuto."
+              runbook_url: "https://github.com/reyalejandro/k8s-gitops-plataforma/blob/main/docs/runbooks/api-errores-altos.md"
+      - eval_time: 5m
+        alertname: ApiPresupuestoDeErroresQuemandoseRapido
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "El SLO de 0.999 se va a incumplir si sigue así"
+              runbook_url: "https://github.com/reyalejandro/k8s-gitops-plataforma/blob/main/docs/runbooks/api-presupuesto-de-errores.md"
+
+  - name: Con 1 % de errores no se supera ningún umbral (5 % y 14,4 × 0,1 %)
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{namespace="dev",ruta="/",codigo="200"}'
+        values: '0+99x40'
+      - series: 'http_requests_total{namespace="dev",ruta="/",codigo="500"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiErroresAltos
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiPresupuestoDeErroresQuemandoseRapido
+        exp_alerts: []
+
+  - name: Si Prometheus no puede leer un pod durante 1 minuto, ApiSinRespuesta (sólo para ese pod)
+    interval: 15s
+    input_series:
+      - series: 'up{namespace="dev",service="api",pod="api-1"}'
+        values: '0x10'
+      - series: 'up{namespace="dev",service="api",pod="api-2"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ApiSinRespuesta
+        exp_alerts: [] # todavía pendiente: la regla pide 1 minuto seguido
+      - eval_time: 2m
+        alertname: ApiSinRespuesta
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: dev, service: api, pod: api-1 }
+            exp_annotations:
+              summary: "Prometheus no puede leer las métricas de la API"
+              runbook_url: "https://github.com/reyalejandro/k8s-gitops-plataforma/blob/main/docs/runbooks/api-sin-respuesta.md"
