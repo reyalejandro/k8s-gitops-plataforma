@@ -1,7 +1,12 @@
-# Publica la página del proyecto (site/index.html) en GitHub Pages.
+# Publica la página del proyecto (site/) en GitHub Pages junto con la evidencia real de la última corrida verde de
+# «Plataforma» en main: site/evidencia.json, que la página lee con fetch y muestra como texto.
 name: Página
 
 on:
+  workflow_run: # cada vez que la plataforma termina en main, con la evidencia nueva
+    workflows: [Plataforma]
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
@@ -16,10 +21,17 @@ concurrency:
 
 jobs:
   publicar:
+    # Sólo corridas verdes del propio repo (no de PRs de forks) llegan a la página
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event != 'pull_request' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # bajar el artefacto «evidencia» de la corrida de Plataforma
       pages: write # publicar en Pages
       id-token: write # el deploy de Pages se autentica con OIDC
     environment:
@@ -29,7 +41,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Evidencia de la última corrida verde de Plataforma en main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }} # vacío si no la disparó una corrida de Plataforma
+        shell: bash
+        run: |
+          ids="${RUN_ID:-$(gh run list -R "$GITHUB_REPOSITORY" -w plataforma.yml -b main -e push -s success -L 10 --json databaseId -q '.[].databaseId')}"
+          for id in $ids; do  # la más nueva que todavía conserve el artefacto (se guarda 90 días)
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n evidencia -D "$RUNNER_TEMP/evidencia" && break
+          done
+          test -s "$RUNNER_TEMP/evidencia/evidencia.txt" || { echo "No hay evidencia de una corrida verde" >&2; exit 1; }
+          gh run view "$id" -R "$GITHUB_REPOSITORY" --json databaseId,headSha,updatedAt,url \
+            | jq --rawfile log "$RUNNER_TEMP/evidencia/evidencia.txt" '{run: .databaseId, commit: .headSha, fecha: .updatedAt, url, log: $log}' \
+            > site/evidencia.json
+          jq -r '"Evidencia de la corrida \(.run) (commit \(.commit[0:7]), \(.fecha))"' site/evidencia.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site
