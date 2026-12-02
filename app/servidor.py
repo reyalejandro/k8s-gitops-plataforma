@@ -16,7 +16,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import (CONTENT_TYPE_LATEST, GC_COLLECTOR, PLATFORM_COLLECTOR, PROCESS_COLLECTOR, REGISTRY,
+                               Counter, Histogram, disable_created_metrics, generate_latest)
+
+# /metrics es público en la demo: sólo las métricas de la app, sin datos del proceso ni series *_created (una hora)
+disable_created_metrics()
+for colector in (GC_COLLECTOR, PLATFORM_COLLECTOR, PROCESS_COLLECTOR):
+    REGISTRY.unregister(colector)
 
 PEDIDOS = Counter("http_requests_total", "Pedidos HTTP atendidos", ["ruta", "codigo"])
 LATENCIA = Histogram("http_request_duration_seconds", "Duración de los pedidos", ["ruta"])

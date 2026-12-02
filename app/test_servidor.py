@@ -26,7 +26,7 @@ class PruebasApi(unittest.TestCase):
 
     def pedir(self, ruta, metodo="GET", token=None):
         req = urllib.request.Request(self.base + ruta, method=metodo)
-        if token:
+        if token is not None:
             req.add_header("Authorization", f"Bearer {token}")
         try:
             with urllib.request.urlopen(req) as r:
@@ -61,6 +61,20 @@ class PruebasApi(unittest.TestCase):
     def test_caos_exige_token(self):
         self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST")[0], 401)
         self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST", token="otro")[0], 401)
+
+    def test_sin_token_configurado_rechaza_todo(self):
+        # Cloud Run corre sin API_TOKEN: «Bearer » vacío no puede activar el modo caos
+        anterior, servidor.TOKEN = servidor.TOKEN, ""
+        try:
+            self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST", token="")[0], 401)
+        finally:
+            servidor.TOKEN = anterior
+
+    def test_metricas_publicas_sin_metadatos_ni_horas(self):
+        # La demo es pública: sólo las métricas de la app, sin series *_created (traen una hora) ni datos del proceso
+        cuerpo = self.pedir("/metrics")[1]
+        for prohibido in ("_created", "python_info", "process_", "python_gc"):
+            self.assertNotIn(prohibido, cuerpo)
 
     def test_caos_con_tasa_1_devuelve_500(self):
         self.assertEqual(self.pedir("/admin/caos?tasa=1", "POST", token="token-de-prueba")[0], 200)

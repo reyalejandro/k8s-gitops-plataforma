@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: plataforma-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }} # en main no: cortaría el deploy de Cloud Run a la mitad
 
 defaults:
   run:
@@ -29,6 +29,11 @@ env:
   SOPS_VERSION: v3.13.3
   KUBECONFORM_VERSION: v0.6.7
   PROMETHEUS_VERSION: v3.16.0
+  GCLOUD_VERSION: 594.0.1
+  # sha256 fijados acá: un release reemplazado junto con su archivo de checksums igual falla
+  KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+  PROMETHEUS_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
+  SOPS_SHA256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
 
 jobs:
   calidad:
@@ -41,26 +46,29 @@ jobs:
       - name: Pruebas de la API
         working-directory: app
         run: |
-          python3 -m pip install --quiet -r requirements.txt
+          python3 -m pip install --quiet --require-hashes -r requirements.txt
           python3 -m unittest -v
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
-      - name: Helm lint y validación de manifiestos con kubeconform (binario verificado con su checksum)
+      - name: Helm lint y validación de manifiestos con kubeconform (binario verificado con su sha256)
         run: |
           helm lint charts/api
-          base="https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}"
-          curl -sSfLO "${base}/kubeconform-linux-amd64.tar.gz"
-          curl -sSfL "${base}/CHECKSUMS" | grep " kubeconform-linux-amd64.tar.gz$" | sha256sum -c -
+          curl -sSfLO "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform-linux-amd64.tar.gz" | sha256sum -c -
           tar xzf kubeconform-linux-amd64.tar.gz kubeconform
-          helm template api charts/api --namespace dev | ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.33.0
-      - name: Pruebas unitarias de las alertas con promtool (binario verificado con su checksum)
+          # CRDs (ServiceMonitor, PrometheusRule, Flux) con el catálogo de esquemas de datree, fijado por commit
+          catalogo='https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          validar() { ./kubeconform -strict -summary -kubernetes-version 1.33.0 -schema-location default -schema-location "$catalogo" "$@"; }
+          helm template api charts/api --namespace dev | validar
+          # Los manifiestos que aplica Flux; los kustomization.yaml son de kustomize, no recursos del clúster
+          validar $(git ls-files 'infra/*.yaml' 'apps/*.yaml' 'clusters/*.yaml' | grep -v '/kustomization.yaml$')
+      - name: Pruebas unitarias de las alertas con promtool (binario verificado con su sha256)
         run: |
           v="${PROMETHEUS_VERSION#v}"
           tarball="prometheus-${v}.linux-amd64.tar.gz"
-          base="https://github.com/prometheus/prometheus/releases/download/${PROMETHEUS_VERSION}"
-          curl -sSfLO "${base}/${tarball}"
-          curl -sSfL "${base}/sha256sums.txt" | grep " ${tarball}$" | sha256sum -c -
+          curl -sSfLO "https://github.com/prometheus/prometheus/releases/download/${PROMETHEUS_VERSION}/${tarball}"
+          echo "${PROMETHEUS_SHA256}  ${tarball}" | sha256sum -c -
           tar xzf "${tarball}" --strip-components=1 "prometheus-${v}.linux-amd64/promtool"
           # Las reglas salen del chart tal como se despliegan: la PrometheusRule renderizada, sin el envoltorio de Kubernetes
           helm template api charts/api --namespace dev | yq 'select(.kind == "PrometheusRule") | .spec' > pruebas/reglas.yaml
@@ -96,6 +104,12 @@ jobs:
           push: true
           tags: ${{ env.IMAGEN }}:${{ github.sha }}
           provenance: true
+      - name: Pruebas de la API dentro de la imagen publicada (con su Python, no el del runner)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker run --rm -v "${PWD}/app/test_servidor.py:/app/test_servidor.py:ro" --entrypoint python \
+            "${IMAGEN}@${DIGEST}" -m unittest -v test_servidor
       - name: Escanear vulnerabilidades (corta con HIGH o CRITICAL que tengan arreglo)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -116,10 +130,14 @@ jobs:
         run: cosign sign --yes "${IMAGEN}@${DIGEST}"
 
   demo-cloud-run:
-    # Demo pública de la API: la misma imagen escaneada y firmada, copiada a Artifact Registry y servida por
-    # Cloud Run. Login sin claves (Workload Identity Federation): Google sólo acepta tokens de este repo en main.
-    needs: imagen
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Demo pública de la API: la misma imagen, sólo después de que «despliegue» verificó la firma y pasó la prueba de
+    # caos. Se vuelve a verificar la firma, se copia a Artifact Registry sin cambiar el digest y Cloud Run la sirve por
+    # digest. Login sin claves (Workload Identity Federation): Google sólo acepta tokens de este repo en main, así que
+    # en un fork el job se saltea.
+    needs: [imagen, despliegue]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      github.repository == 'reyalejandro/k8s-gitops-plataforma'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -131,29 +149,43 @@ jobs:
       id-token: write
     env:
       AR: us-central1-docker.pkg.dev/project-eb4a23e4-ec2e-4105-b6b/portfolio/api
+      DIGEST: ${{ needs.imagen.outputs.digest }}
     steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verificar la firma antes de desplegar (identidad y emisor exactos)
+        run: |
+          cosign verify "${IMAGEN}@${DIGEST}" \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/plataforma\.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: projects/216798624192/locations/global/workloadIdentityPools/github/providers/github
           service_account: github-deploy@project-eb4a23e4-ec2e-4105-b6b.iam.gserviceaccount.com
-      - name: Copiar la imagen firmada de GHCR a Artifact Registry
-        env:
-          DIGEST: ${{ needs.imagen.outputs.digest }}
-          GH_TOKEN: ${{ github.token }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: ${{ env.GCLOUD_VERSION }}
+      - name: Copiar la imagen verificada a Artifact Registry tal cual (mismo digest)
         run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
-          docker pull "${IMAGEN}@${DIGEST}"
-          docker tag "${IMAGEN}@${DIGEST}" "${AR}:${GITHUB_SHA}"
-          docker push "${AR}:${GITHUB_SHA}"
-      - name: Desplegar en Cloud Run (máximo 1 instancia, escala a cero, sin permisos en ejecución)
+          docker buildx imagetools create --tag "${AR}:${GITHUB_SHA}" "${IMAGEN}@${DIGEST}"
+      - name: Desplegar en Cloud Run por digest (máximo 1 instancia, escala a cero, sin permisos en ejecución)
         run: |
-          gcloud run deploy api-demo --image "${AR}:${GITHUB_SHA}" --region us-central1 \
+          gcloud run deploy api-demo --image "${AR}@${DIGEST}" --region us-central1 \
             --service-account api-runtime@project-eb4a23e4-ec2e-4105-b6b.iam.gserviceaccount.com \
             --min-instances 0 --max-instances 1 --concurrency 20 \
             --set-env-vars "APP_VERSION=${GITHUB_SHA::7}" --allow-unauthenticated --quiet
           url=$(gcloud run services describe api-demo --region us-central1 --format='value(status.url)')
-          curl -fsS --retry 5 --retry-all-errors "${url}/" # /healthz no: Cloud Run reserva las rutas que terminan en «z»
+          # Responde este commit, con CORS para la página, y el modo caos queda cerrado sin token.
+          # / y no /healthz: Cloud Run reserva algunas rutas puntuales, como /healthz, y responde su propio 404.
+          cuerpo=$(curl -fsS --retry 5 --retry-all-errors -D "${RUNNER_TEMP}/cabeceras" "${url}/")
+          test "$(jq -r .version <<< "$cuerpo")" = "${GITHUB_SHA::7}"
+          grep -qi '^access-control-allow-origin: https://reyalejandro.github.io' "${RUNNER_TEMP}/cabeceras"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '' "${url}/admin/caos?tasa=1")" = 401
           echo "Demo en vivo: ${url}" >> "$GITHUB_STEP_SUMMARY"
 
   despliegue:
@@ -191,12 +223,12 @@ jobs:
       - uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1 (verifica el checksum del binario)
         with:
           version: ${{ env.FLUX_VERSION }}
-      - name: Herramientas de cifrado (age y SOPS con checksum)
+      - name: Herramientas de cifrado (age y SOPS con su sha256)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq age >/dev/null
           curl -sSfLO "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64"
-          curl -sSfL "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.checksums.txt" | grep "sops-${SOPS_VERSION}.linux.amd64$" | sha256sum -c -
+          echo "${SOPS_SHA256}  sops-${SOPS_VERSION}.linux.amd64" | sha256sum -c -
           sudo install "sops-${SOPS_VERSION}.linux.amd64" /usr/local/bin/sops
       - name: Llevar la imagen verificada al registry del clúster (en lugar de `make imagen`)
         run: |

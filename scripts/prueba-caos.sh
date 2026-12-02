@@ -25,7 +25,7 @@ alerta() {
 espera() {
   for _ in $(seq 1 "$2"); do
     estado=$(alerta)
-    echo "   $(date +%T) ApiErroresAltos: ${estado}"
+    echo "   +${SECONDS} s ApiErroresAltos: ${estado}" # tiempo transcurrido, sin horas en la evidencia pública
     [ "$estado" = "$1" ] && return 0
     sleep 10
   done
