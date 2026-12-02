@@ -6,7 +6,8 @@ archivo y por qué, qué comando se corre en cada paso, qué salida esperar y c�
 > Sobre el orden. El primer commit (`9275b82`) trajo la plataforma entera de una vez (app, chart, Flux, monitoreo,
 > scripts y CI). El orden de abajo no es el de los commits, sino el de las dependencias: cada capa usa la anterior.
 > Los commits que vinieron después (runbooks, `Makefile`, arreglos, página y demo en Cloud Run) se marcan en cada
-> paso con su hash, y los errores que aparecieron en el camino están al final.
+> paso con su hash. Los errores del camino están en
+> [Qué salió mal y cómo lo resolví](../README.md#qué-salió-mal-y-cómo-lo-resolví), en el README.
 
 ## 0. Requisitos
 
@@ -192,12 +193,14 @@ servicio, número del proyecto y región) y `gcloud run deploy` la imprime como 
 Configuración en Google Cloud, hecha una vez fuera del repo (el repo no la automatiza):
 
 - Artifact Registry: repositorio Docker `portfolio` en `us-central1`. La región es `us-central1` por precio (nivel 1).
-- Workload Identity Federation: pool `github` con un proveedor OIDC para GitHub que sólo acepta tokens del repo
-  `reyalejandro/k8s-gitops-plataforma` en `refs/heads/main`. Así el CI entra sin claves guardadas.
-- Cuenta de servicio `github-deploy` (la que usa el CI): `run.admin` y `artifactregistry.writer`. Si al recrearlo
-  `gcloud run deploy` falla por `iam.serviceAccounts.actAs`, esa cuenta necesita además poder actuar como la cuenta
-  de ejecución (`roles/iam.serviceAccountUser` sobre `api-runtime`).
-- Cuenta de servicio `api-runtime`, con la que corre la API: sin permisos.
+- Workload Identity Federation: pool `github` con un proveedor OIDC para GitHub cuya condición es
+  `assertion.repository=='reyalejandro/k8s-gitops-plataforma' && assertion.ref=='refs/heads/main'`: sólo acepta
+  tokens de este repo en `main`. Así el CI entra sin claves guardadas.
+- Cuenta de servicio `github-deploy` (la que usa el CI): `roles/run.admin` y `roles/artifactregistry.writer` a nivel
+  proyecto, y `roles/iam.serviceAccountUser` sólo sobre la cuenta `api-runtime`. Ese último rol le da
+  `iam.serviceAccounts.actAs`: sin él, `gcloud run deploy` falla porque no puede desplegar un servicio que corra
+  como otra cuenta.
+- Cuenta de servicio `api-runtime`, con la que corre la API: sin roles.
 - Presupuesto de USD 1 con avisos al 50, 90 y 100 %. Un presupuesto avisa; no corta el gasto.
 
 Costo: 1 instancia acota la CPU; los pedidos y los logs no; el presupuesto sólo avisa. En el peor caso, alguien que
@@ -231,18 +234,5 @@ La primera llamada puede tardar unos segundos: si no hubo tráfico, el servicio 
 
 ## 13. Lo que salió mal en el camino
 
-1. **El workflow no arrancaba (0 s).** Un nombre de paso tenía dos puntos y YAML lo leía como un mapa. Se resolvió
-   con comillas (`835deab`).
-2. **Trivy frenó la imagen.** pip y setuptools de la imagen base traían urllib3 y msgpack con vulnerabilidades HIGH
-   con arreglo. La imagen final los desinstala y aplica los parches del sistema (`ea1b950`).
-3. **El checksum de SOPS fallaba.** El binario se bajaba con otro nombre y `sha256sum -c` busca el de
-   `checksums.txt`. Ahora se baja con su nombre original (`8c1163b`).
-4. **El paso de kind se colgó** en una corrida; se canceló y se relanzó sin cambios.
-5. **El cifrado del secreto fallaba sin mensaje.** `age-keygen -o` no pisa un archivo existente y `mktemp` ya lo había
-   creado; el error iba a `/dev/null`. Ahora la clave va a un directorio temporal nuevo y los errores se ven
-   (`c9adb17`).
-6. **El HPA estaba mal documentado.** Decía que corría un solo pod, leyendo una línea que sólo cuenta los pods que
-   Prometheus ya raspó. El HPA lleva el Deployment a 2 réplicas aun sin métricas, y ahora el CI lo comprueba
-   (`c62fc3e`).
-7. **La primera demo en Cloud Run falló al comprobarse.** El despliegue terminó bien, pero `curl` a `/healthz` dio 404
-   de Google: Cloud Run reserva algunas rutas puntuales, como `/healthz`. El chequeo pasó a `/` (`1bac41a`).
+Los errores del camino, con el commit que arregló cada uno, están en
+[Qué salió mal y cómo lo resolví](../README.md#qué-salió-mal-y-cómo-lo-resolví), en el README.

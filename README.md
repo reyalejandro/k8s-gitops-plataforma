@@ -15,9 +15,9 @@
 > (https://api-demo-216798624192.us-central1.run.app), deployed by digest from CI, after the chaos test passes, with
 > keyless Workload Identity Federation.
 
-Proyecto de portfolio, diciembre de 2026. Autor: Alejandro Rey.
+Proyecto de portfolio. Autor: Alejandro Rey.
 
-**Cómo se arma de 0 a 100** (requisitos, orden de los archivos, comandos, salidas esperadas y errores del camino):
+**Cómo se arma de 0 a 100** (requisitos, orden de los archivos, comandos y salidas esperadas):
 [docs/paso-a-paso.md](docs/paso-a-paso.md).
 
 ## Qué resuelve
@@ -148,9 +148,11 @@ La misma imagen escaneada y firmada corre en Google Cloud Run:
   repositorio `portfolio`) sin cambiarla (`docker buildx imagetools create` conserva el digest) y la despliega por
   digest como el servicio `api-demo`. La URL la asigna Cloud Run al crear el servicio. Después comprueba que `/`
   responde la versión de este commit con el header CORS de la página y que `POST /admin/caos` responde 401.
-- **Sin claves**: entra con Workload Identity Federation (pool `github`), que sólo acepta tokens de
-  `reyalejandro/k8s-gitops-plataforma` en `refs/heads/main`, como la cuenta `github-deploy` (`run.admin` y
-  `artifactregistry.writer`). La API corre con la cuenta `api-runtime`, sin permisos.
+- **Sin claves**: entra con Workload Identity Federation (pool `github`), cuyo proveedor sólo acepta tokens que
+  cumplen `assertion.repository=='reyalejandro/k8s-gitops-plataforma' && assertion.ref=='refs/heads/main'`, como la
+  cuenta `github-deploy`: `roles/run.admin` y `roles/artifactregistry.writer` a nivel proyecto, y
+  `roles/iam.serviceAccountUser` sólo sobre la cuenta `api-runtime`, que le da `actAs` (sin eso no puede desplegar un
+  servicio que corra como otra cuenta). La API corre con `api-runtime`, que no tiene roles.
 - **Costo**: 1 instancia acota la CPU; los pedidos y los logs no; el presupuesto sólo avisa. Escala a cero sin
   tráfico (la primera llamada tarda unos segundos), región `us-central1` por precio de nivel 1 y un presupuesto de
   USD 1 con avisos al 50, 90 y 100 %, que no corta el gasto. En el peor caso, alguien que le pegue todo el mes la
@@ -255,22 +257,23 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 ## Qué salió mal y cómo lo resolví
 
 1. **El workflow no arrancaba (0 s).** Un nombre de paso tenía dos puntos («...sin claves: certificado...») y YAML lo
-   interpretaba como un mapa. Se resolvió poniendo el nombre entre comillas.
+   interpretaba como un mapa. Se resolvió poniendo el nombre entre comillas (`835deab`).
 2. **Trivy frenó la imagen.** La imagen base traía `pip` y `setuptools`, y sus dependencias internas (urllib3,
    msgpack) tenían vulnerabilidades HIGH con arreglo. Como en ejecución no se instala nada, la imagen final los
-   desinstala, aplica los parches del sistema y las dependencias se copian desde otra etapa.
+   desinstala, aplica los parches del sistema y las dependencias se copian desde otra etapa (`ea1b950`).
 3. **El checksum de SOPS fallaba** («No such file or directory»): bajaba el binario con otro nombre y `sha256sum -c`
-   busca el nombre que figura en `checksums.txt`. Ahora se baja con su nombre original (`curl -O`).
+   busca el nombre que figura en `checksums.txt`. Ahora se baja con su nombre original (`curl -O`, `8c1163b`).
 4. **El paso de kind se colgó** en una corrida; se canceló y se relanzó sin cambios.
 5. **El cifrado del secreto fallaba sin mensaje.** `mktemp` creaba el archivo y `age-keygen -o` se niega a pisar uno
    existente, pero el error se tiraba a `/dev/null`. Ahora la clave se escribe en un directorio temporal nuevo y los
-   errores se ven. Con eso la corrida 46747995363 quedó en verde.
+   errores se ven (`c9adb17`). Con eso la corrida 46747995363 quedó en verde.
 6. **Documenté mal el HPA.** Había escrito que sin metrics-server corría un solo pod, basándome en una línea del log
    de la prueba de caos que sólo cuenta los pods que Prometheus ya raspó en ese momento. Una revisión lo marcó: el
    HPA lleva el Deployment a `minReplicas` sin métricas. Ahora el CI comprueba las 2 réplicas y el script dice
-   exactamente lo que mide.
+   exactamente lo que mide (`c62fc3e`).
 7. **La primera demo en Cloud Run falló al comprobarse.** El despliegue terminó bien, pero el `curl` a `/healthz` dio
-   404 de Google: Cloud Run reserva algunas rutas puntuales, como `/healthz`. Ahora el CI comprueba `/`.
+   404 de Google: Cloud Run reserva algunas rutas puntuales, como `/healthz` (`/readyz` sí responde). Ahora el CI
+   comprueba `/` (`1bac41a`).
 
 ## Qué mejoraría
 
@@ -283,3 +286,8 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 - Configurar un receptor real en Alertmanager (Slack o correo) y probar que la notificación llega.
 - Una política de admisión (Kyverno) que sólo acepte imágenes firmadas por este workflow.
 - Separar entornos (`dev`, `prod`) con overlays de Kustomize y promoción por PR.
+- Una **política de limpieza en Artifact Registry**: cada commit en `main` copia una imagen nueva (etiquetada con su
+  SHA) al repositorio `portfolio` y hoy nada borra las viejas.
+- Una **condición de Workload Identity Federation más estricta**: además de `repository` y `ref`, exigir
+  `repository_id` (no cambia si el repo se renombra o otro toma el nombre) y `job_workflow_ref` de
+  `.github/workflows/plataforma.yml`, para que sólo ese workflow pueda entrar como `github-deploy`.
