@@ -93,6 +93,13 @@ svg rect.step{fill:none;stroke:var(--accent);stroke-width:3;animation:pulse 8s i
     <pre id="chaos-log" tabindex="0" aria-label="CI run output" aria-live="polite"></pre>
   </div>
   <button id="replay" type="button">Replay chaos test</button>
+
+  <h2>Try the live API</h2>
+  <p>The same scanned and signed image runs on Google Cloud Run, deployed by the pipeline with keyless login (Workload Identity Federation). It scales to zero when idle, so the first call can take a few seconds to wake it up.</p>
+  <p><button id="live-root" type="button">GET /</button> <button id="live-metrics" type="button">GET /metrics</button></p>
+  <div class="panel">
+    <pre id="live-out" tabindex="0" aria-label="Live API response" aria-live="polite">Press a button to call the API.</pre>
+  </div>
 </section>
 
 <section id="about">
@@ -173,6 +180,15 @@ fetch("evidencia.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(r.s
   meta.textContent="";meta.append("From ",a," on commit "+String(e.commit).slice(0,7)+". Press replay to watch it again.");
   play();
 }).catch(()=>{meta.textContent="The evidence file could not be loaded; see the latest runs in the Actions tab of the repository."});
+const live="https://api-demo-216798624192.us-central1.run.app",liveOut=document.getElementById("live-out");
+async function call(path){
+  liveOut.textContent="GET "+path+" … (waking the service if it was idle)";
+  try{const r=await fetch(live+path,{cache:"no-store"}),t=await r.text();
+    liveOut.textContent="HTTP "+r.status+"\n"+(path==="/metrics"?t.split("\n").filter(l=>l.startsWith("http_")).join("\n"):t);}
+  catch{liveOut.textContent="The live API did not answer. Try again in a few seconds.";}
+}
+document.getElementById("live-root").onclick=()=>call("/");
+document.getElementById("live-metrics").onclick=()=>call("/metrics");
 </script>
 </body>
 </html>

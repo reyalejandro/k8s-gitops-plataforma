@@ -153,7 +153,7 @@ jobs:
             --min-instances 0 --max-instances 1 --concurrency 20 \
             --set-env-vars "APP_VERSION=${GITHUB_SHA::7}" --allow-unauthenticated --quiet
           url=$(gcloud run services describe api-demo --region us-central1 --format='value(status.url)')
-          curl -fsS --retry 5 --retry-all-errors "${url}/healthz"
+          curl -fsS --retry 5 --retry-all-errors "${url}/" # /healthz no: Cloud Run reserva las rutas que terminan en «z»
           echo "Demo en vivo: ${url}" >> "$GITHUB_STEP_SUMMARY"
 
   despliegue:
