@@ -115,6 +115,47 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "${IMAGEN}@${DIGEST}"
 
+  demo-cloud-run:
+    # Demo pública de la API: la misma imagen escaneada y firmada, copiada a Artifact Registry y servida por
+    # Cloud Run. Login sin claves (Workload Identity Federation): Google sólo acepta tokens de este repo en main.
+    needs: imagen
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: cloud-run
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    env:
+      AR: us-central1-docker.pkg.dev/project-eb4a23e4-ec2e-4105-b6b/portfolio/api
+    steps:
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/216798624192/locations/global/workloadIdentityPools/github/providers/github
+          service_account: github-deploy@project-eb4a23e4-ec2e-4105-b6b.iam.gserviceaccount.com
+      - name: Copiar la imagen firmada de GHCR a Artifact Registry
+        env:
+          DIGEST: ${{ needs.imagen.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+          docker pull "${IMAGEN}@${DIGEST}"
+          docker tag "${IMAGEN}@${DIGEST}" "${AR}:${GITHUB_SHA}"
+          docker push "${AR}:${GITHUB_SHA}"
+      - name: Desplegar en Cloud Run (máximo 1 instancia, escala a cero, sin permisos en ejecución)
+        run: |
+          gcloud run deploy api-demo --image "${AR}:${GITHUB_SHA}" --region us-central1 \
+            --service-account api-runtime@project-eb4a23e4-ec2e-4105-b6b.iam.gserviceaccount.com \
+            --min-instances 0 --max-instances 1 --concurrency 20 \
+            --set-env-vars "APP_VERSION=${GITHUB_SHA::7}" --allow-unauthenticated --quiet
+          url=$(gcloud run services describe api-demo --region us-central1 --format='value(status.url)')
+          curl -fsS --retry 5 --retry-all-errors "${url}/healthz"
+          echo "Demo en vivo: ${url}" >> "$GITHUB_STEP_SUMMARY"
+
   despliegue:
     needs: imagen
     runs-on: ubuntu-24.04

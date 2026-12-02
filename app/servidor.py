@@ -34,6 +34,8 @@ class Manejador(BaseHTTPRequestHandler):
         self.send_response(codigo)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(datos)))
+        # La página del proyecto (otro origen) llama a la demo en vivo de Cloud Run con fetch
+        self.send_header("Access-Control-Allow-Origin", "https://reyalejandro.github.io")
         self.end_headers()
         self.wfile.write(datos)
 
