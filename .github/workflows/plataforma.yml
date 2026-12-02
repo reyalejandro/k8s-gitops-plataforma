@@ -177,7 +177,7 @@ jobs:
         run: |
           gcloud run deploy api-demo --image "${AR}@${DIGEST}" --region us-central1 \
             --service-account api-runtime@project-eb4a23e4-ec2e-4105-b6b.iam.gserviceaccount.com \
-            --min-instances 0 --max-instances 1 --concurrency 20 \
+            --min-instances 0 --max-instances 1 --concurrency 20 --timeout 10 --memory 256Mi --cpu 1 \
             --set-env-vars "APP_VERSION=${GITHUB_SHA::7}" --allow-unauthenticated --quiet
           url=$(gcloud run services describe api-demo --region us-central1 --format='value(status.url)')
           # Responde este commit, con CORS para la página, y el modo caos queda cerrado sin token.
