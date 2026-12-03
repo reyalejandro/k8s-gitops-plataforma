@@ -151,15 +151,17 @@ La misma imagen escaneada y firmada corre en Google Cloud Run:
   responde la versión de este commit con el header CORS de la página y que `POST /admin/caos` responde 401.
 - `demo.yml` repite una vez por día el chequeo de `/` (que responda una versión y el header CORS); si falla, GitHub
   notifica la corrida fallida. GitHub pausa los workflows programados de un repo público tras 60 días sin actividad.
-- **Sin claves**: entra con Workload Identity Federation (pool `github`), cuyo proveedor sólo acepta tokens que
-  cumplen `assertion.repository=='reyalejandro/k8s-gitops-plataforma' && assertion.ref=='refs/heads/main'`, como la
-  cuenta `github-deploy`: `roles/run.admin` y `roles/artifactregistry.writer` a nivel proyecto, y
+- **Sin claves**: entra con Workload Identity Federation (pool `github`), cuyo proveedor sólo acepta tokens con el
+  `repository_id` de este repo (no cambia si el repo se renombra o otro toma el nombre) y el `job_workflow_ref` de
+  `.github/workflows/plataforma.yml` en `main`, como la cuenta `github-deploy`: `roles/run.admin` y `roles/artifactregistry.writer` a nivel proyecto, y
   `roles/iam.serviceAccountUser` sólo sobre la cuenta `api-runtime`, que le da `actAs` (sin eso no puede desplegar un
   servicio que corra como otra cuenta). La API corre con `api-runtime`, que no tiene roles.
-- **Costo**: 1 instancia acota la CPU; los pedidos y los logs no; el presupuesto sólo avisa. Escala a cero sin
-  tráfico (la primera llamada tarda unos segundos), región `us-central1` por precio de nivel 1 y un presupuesto de
-  USD 1 con avisos al 50, 90 y 100 %, que no corta el gasto. En el peor caso, alguien que le pegue todo el mes la
-  mantiene ocupada: unos USD 55-65 por mes de CPU, más pedidos, salida de datos y logs, sin techo.
+- **Costo**: escala a cero sin tráfico (la primera llamada tarda unos segundos), región `us-central1` por precio de
+  nivel 1, máximo 1 instancia con 256 MiB y 10 s de timeout por pedido. Los logs de pedidos de Cloud Run están
+  excluidos (no se guardan ni se cobran). Un presupuesto de USD 1 avisa al 50, 90 y 100 % y además publica en
+  Pub/Sub, donde una función con su propia cuenta desvincula la facturación del proyecto cuando el gasto supera el
+  presupuesto, lo que apaga la demo. Google informa los costos con unas horas de demora, así que el gasto puede pasar
+  un poco de USD 1 antes del corte. Una política de limpieza borra las imágenes viejas de Artifact Registry.
 - **Pública sólo para leer**: lo único que hace algo sin token es GET. `POST /admin/caos` responde 401 porque en
   Cloud Run no hay token. La API permite `fetch` desde `https://reyalejandro.github.io` (CORS).
 - El chequeo del CI llama a `/` y no a `/healthz`: Cloud Run reserva algunas rutas puntuales, como `/healthz`, y
@@ -289,8 +291,3 @@ La configuración de Google Cloud (pool, cuentas y presupuesto) se hizo una vez 
 - Configurar un receptor real en Alertmanager (Slack o correo) y probar que la notificación llega.
 - Una política de admisión (Kyverno) que sólo acepte imágenes firmadas por este workflow.
 - Separar entornos (`dev`, `prod`) con overlays de Kustomize y promoción por PR.
-- Una **política de limpieza en Artifact Registry**: cada commit en `main` copia una imagen nueva (etiquetada con su
-  SHA) al repositorio `portfolio` y hoy nada borra las viejas.
-- Una **condición de Workload Identity Federation más estricta**: además de `repository` y `ref`, exigir
-  `repository_id` (no cambia si el repo se renombra o otro toma el nombre) y `job_workflow_ref` de
-  `.github/workflows/plataforma.yml`, para que sólo ese workflow pueda entrar como `github-deploy`.

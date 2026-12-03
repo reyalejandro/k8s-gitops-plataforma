@@ -15,6 +15,7 @@ nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--lin
 nav div,main{max-width:960px;margin:0 auto;padding:0 16px}
 nav div{display:flex;gap:20px;align-items:center;height:52px}
 nav b{margin-right:auto}
+@media (max-width:400px){nav div{height:auto;min-height:52px;flex-wrap:wrap;gap:4px 16px;padding:8px 16px}nav b{flex-basis:100%}}
 a{color:var(--accent)}
 nav a{text-decoration:none}
 section{padding:40px 0;border-bottom:1px solid var(--line)}
@@ -32,7 +33,7 @@ th{color:var(--muted);font-weight:600}
 caption{text-align:left;color:var(--muted);padding:0 8px 8px}
 [tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .scroll{overflow-x:auto}
-code{font-family:var(--mono);font-size:.9em}
+code{font-family:var(--mono);font-size:.9em;overflow-wrap:anywhere}
 svg{width:100%;height:auto;display:block}
 svg text{fill:var(--text);font:600 13px system-ui,sans-serif}
 svg .sub{fill:var(--muted);font-weight:400;font-size:12px}
@@ -54,6 +55,12 @@ svg rect.step{fill:none;stroke:var(--accent);stroke-width:3;animation:pulse 8s i
   --accent:#8FA6FF;--acc:#8FA6FF;--on-acc:#0A1020;--ok:#2EE6A8;--warn:#FFC93D;--bad:#FF8FB1}
 ::selection{background:#2D5BFF;color:#fff}
 /* GitHub's own button (Primer, dark) with the mark-github icon, for the repository link in the top bar */
+/* Buttons with volume and clear states (design-unslopify rule 14) */
+button{min-height:44px;border-color:rgba(143,166,255,.28);background:linear-gradient(#1A2040,#121628);box-shadow:inset 0 1px 0 rgba(242,244,255,.08),0 1px 2px rgba(0,0,0,.4),0 4px 12px rgba(0,0,0,.25);transition:background .14s ease-out,border-color .14s ease-out,transform .14s ease-out}
+button:hover{border-color:var(--accent);background:linear-gradient(#232B55,#171C36)}
+button:active{transform:scale(.97);background:#0C0F1F}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
 nav a.gh-boton{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:1px solid rgba(240,246,252,.1);border-radius:6px;background:#21262d;color:#f0f6fc;font:500 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;text-decoration:none;vertical-align:middle;transition:background-color .2s cubic-bezier(.3,0,.5,1),border-color .2s cubic-bezier(.3,0,.5,1)}
 nav a.gh-boton{flex:none;width:auto;min-width:0;max-width:none}
 nav a.gh-boton span{display:inline;flex:none;width:auto;margin:0;padding:0;color:inherit;font:inherit}
@@ -95,7 +102,7 @@ nav a.gh-boton svg path{fill:currentColor!important;stroke:none!important;stroke
       </g>
       <g>
         <rect class="box" x="620" y="25" width="120" height="70" rx="8"/><rect class="step" x="620" y="25" width="120" height="70" rx="8" style="animation-delay:5.2s"/>
-        <text x="680" y="55" text-anchor="middle">Chaos test</text><text class="sub" x="680" y="75" text-anchor="middle">50 % errors</text>
+        <text x="680" y="55" text-anchor="middle">Chaos test</text><text class="sub" x="680" y="75" text-anchor="middle">50% errors</text>
       </g>
       <g>
         <rect class="box" x="760" y="25" width="120" height="70" rx="8"/><rect class="step" x="760" y="25" width="120" height="70" rx="8" style="animation-delay:6.5s"/>
@@ -132,13 +139,13 @@ nav a.gh-boton svg path{fill:currentColor!important;stroke:none!important;stroke
     <li><strong>quality</strong>: 9 <code>unittest</code> HTTP tests of the Python API, <code>helm lint</code>, <code>kubeconform -strict</code> on the rendered chart and the Flux manifests (CRDs included), and <code>promtool</code> unit tests that feed fake metrics to the three alert rules (which must fire, and which must not).</li>
     <li><strong>image</strong>: build once (tag = commit SHA), push to GHCR, run the same tests inside the image, then Trivy scans it and stops the pipeline on fixable HIGH/CRITICAL vulnerabilities (the image is already in GHCR, but it is never signed or deployed), SPDX SBOM, keyless cosign signature.</li>
     <li><strong>deploy</strong>: <code>cosign verify</code> with the exact workflow identity (file and ref of the run), kind cluster with a local registry, image copied by digest, then the same <code>make desplegar</code> you run locally: a fresh age key and a random token encrypted with SOPS, the chart and the whole config pushed as OCI artifacts, and Flux reconciles <code>infra</code> and <code>apps</code>.</li>
-    <li><strong>chaos test</strong>: check the <code>ApiErroresAltos</code> alert is inactive, turn on 50 % errors through an authenticated admin endpoint, generate traffic and wait (up to 6 min) for it to be <em>firing</em>; then repair the API and wait for the alert to resolve. An alert that never fires, or never stops, fails the run.</li>
+    <li><strong>chaos test</strong>: check the <code>ApiErroresAltos</code> alert is inactive, turn on 50% errors through an authenticated admin endpoint, generate traffic and wait (up to 6 min) for it to be <em>firing</em>; then repair the API and wait for the alert to resolve. An alert that never fires, or never stops, fails the run.</li>
   </ol>
   <p>Honest limits: kind's default network (kindnet) does not enforce NetworkPolicy, and without metrics-server the HPA cannot scale on CPU. It still enforces <code>minReplicas: 2</code> (that needs no metrics), and CI checks that the Deployment reaches 2 ready pods.</p>
 
   <h3>Live demo on Cloud Run</h3>
-  <p>On <code>main</code>, once the deploy job has verified the signature and passed the chaos test, the <code>demo-cloud-run</code> job verifies the signature again, copies the image unchanged (same digest) from GHCR to Artifact Registry (<code>us-central1</code>, repository <code>portfolio</code>) and deploys it by digest to Cloud Run as the <code>api-demo</code> service, at <a href="https://api-demo-216798624192.us-central1.run.app">api-demo-216798624192.us-central1.run.app</a>. There are no stored keys: <code>google-github-actions/auth</code> logs in through Workload Identity Federation (pool <code>github</code>, provider condition <code>assertion.repository=='reyalejandro/k8s-gitops-plataforma' &amp;&amp; assertion.ref=='refs/heads/main'</code>) as the <code>github-deploy</code> account. That account has <code>roles/run.admin</code> and <code>roles/artifactregistry.writer</code> on the project, and <code>roles/iam.serviceAccountUser</code> only on the <code>api-runtime</code> account, which grants <code>actAs</code>: without it, it could not deploy a service that runs as another account. The API runs as <code>api-runtime</code>, an account with no roles.</p>
-  <p>Cost: 1 instance caps the CPU; requests and logs are not capped, and the budget only alerts. It scales to zero when idle, runs in <code>us-central1</code> for its tier-1 pricing, and has a USD 1 budget with alerts at 50, 90 and 100 %, which does not stop spending. Worst case, someone hammering it all month keeps the instance busy: about USD 55-65 a month of CPU, plus requests, egress and logs. It is public for reading only: <code>POST /admin/caos</code> answers 401 because there is no token on Cloud Run. After each deploy, CI checks that <code>/</code> answers this commit's version with the CORS header for this page, and that <code>POST /admin/caos</code> answers 401; a scheduled workflow repeats the <code>/</code> and CORS check once a day. It calls <code>/</code> and not <code>/healthz</code> because Cloud Run reserves a few specific paths, such as <code>/healthz</code>, and answers them with a Google 404.</p>
+  <p>On <code>main</code>, once the deploy job has verified the signature and passed the chaos test, the <code>demo-cloud-run</code> job verifies the signature again, copies the image unchanged (same digest) from GHCR to Artifact Registry (<code>us-central1</code>, repository <code>portfolio</code>) and deploys it by digest to Cloud Run as the <code>api-demo</code> service, at <a href="https://api-demo-216798624192.us-central1.run.app">api-demo-216798624192.us-central1.run.app</a>. There are no stored keys: <code>google-github-actions/auth</code> logs in through Workload Identity Federation (pool <code>github</code>) as the <code>github-deploy</code> account. The provider only accepts tokens whose <code>repository_id</code> is this repository's (the ID does not change if the repository is renamed) and whose <code>job_workflow_ref</code> is <code>.github/workflows/plataforma.yml</code> on <code>main</code>, so no other repository or workflow can log in. That account has <code>roles/run.admin</code> and <code>roles/artifactregistry.writer</code> on the project, and <code>roles/iam.serviceAccountUser</code> only on the <code>api-runtime</code> account, which grants <code>actAs</code>: without it, it could not deploy a service that runs as another account. The API runs as <code>api-runtime</code>, an account with no roles.</p>
+  <p>Cost: it scales to zero when idle, runs in <code>us-central1</code> for its tier-1 pricing and is capped at 1 instance with 256 MiB and a 10 s timeout per request. Cloud Run request logs are excluded, so they are not stored or billed. A USD 1 budget sends alerts at 50%, 90% and 100% and also publishes to Pub/Sub, where a function with its own service account unlinks billing from the project once the cost goes over the budget, which shuts the demo down. Google reports costs with a delay of a few hours, so the bill can go slightly over USD 1 before the cut. Old images in Artifact Registry are deleted by a cleanup policy. It is public for reading only: <code>POST /admin/caos</code> answers 401 because there is no token on Cloud Run. After each deploy, CI checks that <code>/</code> answers this commit's version with the CORS header for this page, and that <code>POST /admin/caos</code> answers 401; a scheduled workflow repeats the <code>/</code> and CORS check once a day. It calls <code>/</code> and not <code>/healthz</code> because Cloud Run reserves a few specific paths, such as <code>/healthz</code>, and answers them with a Google 404.</p>
 
   <h3>Tools</h3>
   <div class="scroll" role="region" aria-label="Tools (scrollable)" tabindex="0"><table>
@@ -162,7 +169,7 @@ nav a.gh-boton svg path{fill:currentColor!important;stroke:none!important;stroke
       <tr><td>GitHub Actions, GitHub Pages</td><td>CI/CD and static hosting</td><td>quality → image → deploy, plus the Cloud Run demo on main; this page</td><td>Everything automated on each push</td></tr>
       <tr><td>Cloud Run</td><td>Google Cloud serverless containers</td><td>Serves the live demo <code>api-demo</code>, max 1 instance, scales to zero</td><td>The real API, paying only when used</td></tr>
       <tr><td>Artifact Registry</td><td>Google Cloud image registry</td><td>Holds the signed image copied from GHCR</td><td>Cloud Run pulls the image from Google</td></tr>
-      <tr><td>Workload Identity Federation, google-github-actions/auth</td><td>Keyless login from GitHub Actions to Google Cloud</td><td>Trades the workflow's OIDC token for <code>github-deploy</code> credentials, only for this repo on main</td><td>Deploy to the cloud with no stored keys</td></tr>
+      <tr><td>Workload Identity Federation, google-github-actions/auth</td><td>Keyless login from GitHub Actions to Google Cloud</td><td>Trades the workflow's OIDC token for <code>github-deploy</code> credentials, only for this repo's <code>plataforma.yml</code> workflow on main</td><td>Deploy to the cloud with no stored keys</td></tr>
       <tr><td>Make, curl, jq, Mermaid</td><td>Helpers</td><td><code>make todo</code> (CI runs the same <code>make desplegar</code>), chaos script queries, README diagram</td><td>One command to reproduce locally</td></tr>
     </tbody>
   </table></div>
@@ -176,7 +183,7 @@ nav a.gh-boton svg path{fill:currentColor!important;stroke:none!important;stroke
       <tr><td>Infrastructure as Code</td><td>Cluster entry point, monitoring, alerts, dashboard and app are versioned files</td></tr>
       <tr><td>DevSecOps / shift-left</td><td>Scan, SBOM, signing, encrypted secret and Pod Security "restricted" run inside the pipeline</td></tr>
       <tr><td>Supply-chain security</td><td>Deploy by digest, build provenance, keyless signature verified before deploy</td></tr>
-      <tr><td>SRE: SLO and error budget</td><td>99.9 % SLO, recording rules over 1m/5m/1h, multi-window fast-burn alert</td></tr>
+      <tr><td>SRE: SLO and error budget</td><td>99.9% SLO, recording rules over 1m/5m/1h, multi-window fast-burn alert</td></tr>
       <tr><td>Chaos engineering</td><td>CI injects failures and passes only if the alert fires, and resolves after the fix</td></tr>
       <tr><td>Runbooks and blameless postmortems</td><td>Every alert links a runbook that ends asking for a blameless postmortem</td></tr>
       <tr><td>Least privilege</td><td>Per-job workflow permissions; non-root, read-only, no capabilities, no service account token</td></tr>
